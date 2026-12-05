@@ -26,7 +26,7 @@ for exe in blastn makeblastdb; do
     command -v "$exe" >/dev/null || { echo "MISSING: $exe not on PATH"; exit 1; }
 done
 [ -x "$YOSYS" ] || { echo "MISSING: yosys (set \$YOSYS)"; exit 1; }
-"$PY" -c "import sbol2, pysam, pandas" 2>/dev/null || { echo "MISSING: python deps (sbol2/pysam/pandas) -- wrong env? set \$SYNBICT_PY"; exit 1; }
+"$PY" -c "import sbol2, pysam" 2>/dev/null || { echo "MISSING: python deps (sbol2/pysam) -- wrong env? set \$SYNBICT_PY"; exit 1; }
 export PYTHONPATH="$REPO"
 
 # ---------------------------------------------------------------- one dataset

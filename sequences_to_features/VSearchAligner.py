@@ -1,8 +1,7 @@
 import subprocess
 import tempfile
-import pandas as pd
-from sbol_utils import sbol_sequence
-from Aligner import Aligner
+from .sbol_utils import sbol_sequence
+from .Aligner import Aligner
 
 class VSearchAligner(Aligner):
     def __init__(self, index_prefix):
@@ -48,12 +47,23 @@ class VSearchAligner(Aligner):
                 stdout=out,
                 check=True
             )
-        # write code to merge output_path and {output_path}.sam table together, for the sam table only keep the column 6 and 17
-        df1 = pd.read_csv(output_path, sep="\t", header=None)
-        df2 = pd.read_csv(f'{output_path}.sam', sep="\t", header=None)
-        
-        merged = pd.merge(df1, df2[[2, 5, 16]], left_on=1, right_on=2, how='left')
-        # save this as new table, named merged.txt
-        merged.to_csv(f'{output_path}.merged.txt', sep="\t", header=None, index=None)
+        # Left-join the userout table (target in column 1) to the SAM records
+        # (reference in column 2), appending SAM columns 2, 5 and 16 (RNAME,
+        # CIGAR and the first optional tag); write it as <output>.merged.txt.
+        sam_by_target = {}
+        with open(f'{output_path}.sam') as sam:
+            for line in sam:
+                if line.startswith('@') or not line.strip():
+                    continue
+                cols = line.rstrip('\n').split('\t')
+                cols += [''] * (17 - len(cols))
+                sam_by_target.setdefault(cols[2], []).append([cols[2], cols[5], cols[16]])
+        with open(output_path) as user, open(f'{output_path}.merged.txt', 'w') as merged:
+            for line in user:
+                if not line.strip():
+                    continue
+                cols = line.rstrip('\n').split('\t')
+                for extra in sam_by_target.get(cols[1], [['', '', '']]):
+                    merged.write('\t'.join(cols + extra) + '\n')
 
         

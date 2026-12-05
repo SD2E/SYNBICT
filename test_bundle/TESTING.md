@@ -31,11 +31,11 @@ pip install -e .
 conda install -c conda-forge yosys      # or: apt install yosys
 ```
 
-On `PATH`: `blastn`, `makeblastdb`, `yosys`. Python needs `sbol2`, `pysam`, `pandas`.
+On `PATH`: `blastn`, `makeblastdb`, `yosys`. Python needs `sbol2`, `pysam`.
 
 ```bash
 which blastn makeblastdb yosys
-python -c "import sbol2, pysam, pandas; print('deps ok')"
+python -c "import sbol2, pysam; print('deps ok')"
 ```
 
 ## 2. Run it
@@ -239,5 +239,5 @@ Please send:
 
 1. the `check_results.py` summary table for each dataset you ran,
 2. `out/<dataset>/*.log` for any circuit that is not PASS (and not on the known-cases list),
-3. `conda list -n synbict_conda | grep -E "sbol2|pysam|blast|pandas"` and `yosys -V`,
+3. `conda list -n synbict_conda | grep -E "sbol2|pysam|blast"` and `yosys -V`,
 4. `git rev-parse HEAD` and `git status --porcelain` from the repo.

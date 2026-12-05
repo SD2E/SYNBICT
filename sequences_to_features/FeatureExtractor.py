@@ -5,6 +5,7 @@ import logging
 from collections.abc import Mapping, Iterable
 from Bio import SeqIO
 from Bio.Seq import Seq
+from .FeatureLibrary import find_top_level
 
 sbol2.Config.setOption('sbol_typed_uris', False)
 sbol2.Config.setOption('sbol_compliant_uris', True)
@@ -66,7 +67,8 @@ class FeatureExtractor():
             json.dump(self.metadata_dict, f, indent=2)
 
 
-    def build_index(self, fasta_path, index_prefix, tool='bwa'):
+    @staticmethod
+    def build_index(fasta_path, index_prefix, tool='bwa'):
         if tool == 'bwa':
             subprocess.run(['bwa', 'index', '-p', index_prefix, fasta_path], check=True)
         elif tool == 'minimap2':
@@ -86,10 +88,7 @@ class FeatureExtractor():
     def get_DNA_sequences(cls, comp_definition, doc):
         dna_seqs = []
         for seq_URI in comp_definition.sequences:
-            try:
-                seq = doc.getSequence(seq_URI)
-            except (RuntimeError, sbol2.Document.NotFoundError):
-                seq = None
+            seq = find_top_level(doc, seq_URI, sbol2.Sequence)
 
             if seq and seq.encoding == sbol2.SBOL_ENCODING_IUPAC:
                 dna_seqs.append(seq)

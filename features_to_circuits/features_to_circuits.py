@@ -7,7 +7,6 @@ import sys
 from Bio.Seq import Seq
 from Bio import Align
 import sbol2
-from flashtext import KeywordProcessor
 from sequences_to_features import Feature
 from sequences_to_features import FeatureLibrary
 try:

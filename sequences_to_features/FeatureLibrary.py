@@ -1,6 +1,18 @@
 import sbol2
 import logging
+import rdflib
 from .Feature import Feature
+
+
+def find_top_level(doc, uri, sbol_class):
+    """Look up a top-level object of ``sbol_class`` by URI, or None.
+
+    pySBOL2's getSequence / getComponentDefinition scan the document's object
+    list on every call, so loading a library that way is quadratic in its size
+    (hours for ~50k parts). Document.SBOLObjects is a dict keyed by URIRef.
+    """
+    obj = doc.SBOLObjects.get(rdflib.URIRef(uri))
+    return obj if isinstance(obj, sbol_class) else None
 try:
     # SBOLError is in the native python module
     NotFoundError = sbol2.SBOLError
@@ -172,6 +184,12 @@ class FeatureLibrary():
 
         return features
 
+    def get_features_in_length_range(self, min_length, max_length):
+        return [f for f in self.features if min_length <= len(f.nucleotides) <= max_length]
+
+    def max_feature_length(self):
+        return max((len(f.nucleotides) for f in self.features), default=0)
+
     def get_added_feature_identities(self):
         added_feature_identities = set()
 
@@ -192,7 +210,10 @@ class FeatureLibrary():
             return -1
 
     def get_definition(self, identity):
-        return self.get_document(identity).getComponentDefinition(identity)
+        doc = self.get_document(identity)
+        definition = find_top_level(doc, identity, sbol2.ComponentDefinition)
+        # Not found: fall through to pySBOL2 so the caller sees the same error.
+        return definition if definition is not None else doc.getComponentDefinition(identity)
 
     def get_definitions_by_name(self, name):
         name_keys = []
@@ -225,15 +246,7 @@ class FeatureLibrary():
         dna_seqs = []
 
         for seq_URI in comp_definition.sequences:
-            try:
-                seq = doc.getSequence(seq_URI)
-            except RuntimeError:
-                seq = None
-            except NotFoundError as exc:
-                if is_sbol_not_found(exc):
-                    seq = None
-                else:
-                    raise
+            seq = find_top_level(doc, seq_URI, sbol2.Sequence)
 
             if seq and seq.encoding == sbol2.SBOL_ENCODING_IUPAC:
                 dna_seqs.append(seq)
@@ -245,15 +258,7 @@ class FeatureLibrary():
         seqs = []
 
         for seq_URI in comp_definition.sequences:
-            try:
-                seq = doc.getSequence(seq_URI)
-            except RuntimeError:
-                seq = None
-            except NotFoundError as exc:
-                if is_sbol_not_found(exc):
-                    seq = None
-                else:
-                    raise
+            seq = find_top_level(doc, seq_URI, sbol2.Sequence)
 
             if seq:
                 seqs.append(seq)

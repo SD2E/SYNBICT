@@ -60,12 +60,11 @@ class ShortFeatureMatcher:
         self.min_length = min_length
         self.max_length = max_length
         # Group identical sequences so a single search annotates every synonymous
-        # feature ID at that locus (mirrors FlashText keyword accumulation).
+        # feature ID at that locus.
         self._by_sequence = {}
-        for feature in feature_library.features:
+        for feature in feature_library.get_features_in_length_range(min_length, max_length):
             seq = str(feature.nucleotides).upper()
-            if min_length <= len(seq) <= max_length:
-                self._by_sequence.setdefault(seq, []).append(feature.identity)
+            self._by_sequence.setdefault(seq, []).append(feature.identity)
         self.inline_matches = []
         self.rc_matches = []
 

@@ -12,7 +12,6 @@ import sbol2
 from .Feature import Feature
 from .FeatureLibrary import FeatureLibrary 
 from .FeaturePruner import FeaturePruner
-from flashtext import KeywordProcessor
 from .Annotator import SAMFeatureMapper, TableFeatureMapper, suppress_short_matches
 from .FeatureAnnotatorBase import FeatureAnnotatorSimple
 from .FeatureExtractor import FeatureExtractor
@@ -24,6 +23,10 @@ from .ProkkaParser import ProkkaParser
 from .Annotator import ProkkaTableFeatureMapper
 from .sbol_utils import sbol_sequence
 from .ShortFeatureMatcher import ShortFeatureMatcher
+from .PartStore import PartStore, StoreFeatureLibrary
+
+# Written by -bi next to the 'test' alignment index; read with -ps.
+PART_STORE_PATH = 'test.parts.sqlite'
 
 # import time
 
@@ -124,6 +127,10 @@ def load_non_sbol(non_sbol_file):
 
     return doc
 
+def _has_min_length(feature, min_length):
+    return min_length == 0 or len(feature.nucleotides) >= min_length
+
+
 class FeatureCurator():
 
     def __init__(self, target_library, output_library=None):
@@ -131,31 +138,6 @@ class FeatureCurator():
         self.output_library = output_library
 
         self.logger = logging.getLogger('synbict')
-
-    def annotate_features(self, feature_annotater, min_target_length, in_place=False, complete_matches=False,
-                          strip_prefixes=[]):
-        # start_time = time.clock()
-
-        annotated_identities = feature_annotater.annotate(self.target_library, min_target_length, in_place,
-                                                          self.output_library, complete_matches, strip_prefixes)
-
-        # self.logger.info('Annotation Time: ' + str(time.clock() - start_time))
-
-        if self.output_library and len(self.output_library.docs) > 0:
-            added_features = self.output_library.update(False)
-        else:
-            added_features = self.target_library.update()
-
-        annotated_features = []
-        annotating_features = []
-
-        for added_feature in added_features:
-            if added_feature.identity in annotated_identities:
-                annotated_features.append(added_feature)
-            else:
-                annotating_features.append(added_feature)
-
-        return (annotated_features, annotating_features)
 
     def prune_features(self, feature_pruner, cover_offset, min_target_length, target_features=[],
             target_sub_features=[], delete_flat=False, auto_swap=False, ask_user=True):
@@ -170,169 +152,30 @@ class FeatureCurator():
 
             feature_pruner.clean(self.target_library, target_features, target_sub_features)
 
-    def extend_features(self, feature_annotater, min_target_length, extension_threshold, strip_prefixes=[]):
-        # start_time = time.clock()
+    def extend_features(self, feature_extender, min_target_length, extension_threshold, strip_prefixes=[]):
+        feature_extender.extend_features_by_name(self.target_library,
+                                                 min_target_length,
+                                                 extension_threshold,
+                                                 strip_prefixes)
 
-        feature_annotater.extend_features_by_name(self.target_library,
-                                                  min_target_length,
-                                                  extension_threshold,
-                                                  strip_prefixes)
 
-        # self.logger.info('Extension Time: ' + str(time.clock() - start_time))
-
-class FeatureAnnotater():
+class FeatureExtender():
+    """Extends the feature library (-e) with variants of library parts derived
+    from named annotations in the targets that are not linked to a part."""
 
     def __init__(self, feature_library, min_feature_length):
         self.feature_library = feature_library
-        self.feature_matcher = KeywordProcessor()
-        self.feature_extractor = None
 
         self.logger = logging.getLogger('synbict')
 
-        for feature in feature_library.features:
-            inline_elements = ' '.join(feature.nucleotides)
-
-            if self.__has_min_length(feature, min_feature_length):
-                if inline_elements in self.feature_matcher:
-                    if feature.is_non_generic():
-                        canonical_features = [cf for cf in self.feature_matcher.get_keyword(inline_elements) if
-                                              cf.is_non_generic()]
-
-                        canonical_features.append(feature)
-                else:
-                    canonical_features = [feature]
-
-                self.feature_matcher.add_keyword(inline_elements, canonical_features)
+        # Lower-case sequences of the library features at least
+        # min_feature_length long. An annotation whose sequence is already one
+        # of these is a known part and is not turned into a variant.
+        self.known_sequences = {feature.nucleotides.lower() for feature in feature_library.features
+                                if feature.nucleotides and _has_min_length(feature, min_feature_length)}
 
     def get_updated_documents(self):
         return self.feature_library.get_updated_documents()
-
-    @classmethod
-    def __has_min_length(cls, feature, min_feature_length):
-        return min_feature_length == 0 or len(feature.nucleotides) >= min_feature_length
-
-    @classmethod
-    def __create_sub_component(cls, parent_definition, child_definition):
-        i = 1
-
-        while i > 0:
-            try:
-                sub_comp = parent_definition.components.create('_'.join([child_definition.displayId,
-                                                                         'comp',
-                                                                         str(i)]))
-            except RuntimeError:
-                sub_comp = None
-            except NotUniqueError as exc:
-                if exc.error_code() == sbol2.SBOLErrorCode.SBOL_ERROR_URI_NOT_UNIQUE:
-                    sub_comp = None
-                else:
-                    raise
-
-            if sub_comp is None:
-                i = i + 1
-            else:
-                sub_comp.name = child_definition.name
-                sub_comp.definition = child_definition.identity
-
-                sub_comp.roleIntegration = None
-
-                i = -1
-
-        return sub_comp
-
-    @classmethod
-    def __create_sequence_annotation(cls, parent_definition, child_definition, orientation, start, end,
-                                     sub_comp_URI=None, parent_URI=None):
-        i = 1
-
-        while i > 0:
-            try:
-                seq_anno = parent_definition.sequenceAnnotations.create('_'.join([child_definition.displayId,
-                                                                                  'anno',
-                                                                                  str(i)]))
-            except RuntimeError:
-                seq_anno = None
-            except NotUniqueError as exc:
-                if exc.error_code() == sbol2.SBOLErrorCode.SBOL_ERROR_URI_NOT_UNIQUE:
-                    seq_anno = None
-                else:
-                    raise
-
-            if seq_anno is None:
-                i = i + 1
-            else:
-                seq_anno.name = child_definition.name
-                seq_anno.description = child_definition.description
-                if sub_comp_URI:
-                    seq_anno.component = sub_comp_URI
-                if parent_URI:
-                    seq_anno.roles = seq_anno.roles + child_definition.roles
-                    seq_anno.wasDerivedFrom = seq_anno.wasDerivedFrom + [parent_URI]
-                
-                location = seq_anno.locations.createRange('_'.join([seq_anno.displayId,
-                                                                    'loc']))
-
-                location.orientation = orientation
-                location.start = start
-                location.end = end
-
-                i = -1
-
-        return seq_anno
-
-    def __process_feature_matches(self, target_doc, target_definition, feature_matches, orientation, target_length,
-                                  rc_factor=0, copy_definitions=True, complete_matches=False, output_matches=False):
-        output_match_list = []
-
-        for feature_match in feature_matches:
-            temp_start = feature_match[1]//2 + 1
-            temp_end = (feature_match[2] + 1)//2
-
-            if rc_factor > 0:
-                start = rc_factor - temp_end
-                end = rc_factor - temp_start
-            else:
-                start = temp_start
-                end = temp_end
-
-            for feature in feature_match[0]:
-                if len(feature.nucleotides) < target_length or complete_matches:
-                    feature_definition = self.feature_library.get_definition(feature.identity)
-
-                    if feature_definition.name is None:
-                        feature_ID = feature_definition.displayId
-                    else:
-                        feature_ID = feature_definition.name
-
-                    feature_role = FeaturePruner.get_common_role(feature_definition.roles)
-
-                    sub_comp = self.__create_sub_component(target_definition, feature_definition)
-                    self.__create_sequence_annotation(target_definition, feature_definition, orientation, start, end,
-                                                      sub_comp.identity)
-
-                    if copy_definitions:
-                        feature_doc = self.feature_library.get_document(feature.identity)
-
-                        FeatureLibrary.copy_component_definition(feature_definition, feature_doc, target_doc)
-                    
-                    if output_matches:
-                        output_match_list.append({'feature_identity': feature_definition.identity,
-                                                  'feature_ID':feature_ID,
-                                                  'role': feature_role,
-                                                  'start': start,
-                                                  'end': end,
-                                                  'orientation': orientation,
-                                                  'target_identity': target_definition.identity})
-
-                    self.logger.debug('Annotated %s (%s, %s) at [%s, %s] in %s',
-                                      feature_definition.identity,
-                                      feature_ID,
-                                      feature_role,
-                                      start,
-                                      end,
-                                      target_definition.identity)
-
-        return output_match_list
 
     def extend_features_by_name(self, target_library, min_target_length, mismatch_threshold, strip_prefixes=[]):
         self.logger.info('Extending feature library')
@@ -343,7 +186,7 @@ class FeatureAnnotater():
         aligner.internal_gap_score = -2.5
 
         for target in target_library.features:
-            if self.__has_min_length(target, min_target_length):
+            if _has_min_length(target, min_target_length):
                 target_doc = target_library.get_document(target.identity)
 
                 target_definition = target_doc.getComponentDefinition(target.identity)
@@ -357,10 +200,8 @@ class FeatureAnnotater():
                         target_nucleotides = target.nucleotides[anno_start - 1:anno_end].upper()
                         rc_target_nucleotides = str(Seq(target_nucleotides).reverse_complement()).upper()
 
-                        inline_elements = ' '.join(target_nucleotides)
-                        rc_elements = ' '.join(rc_target_nucleotides)
-
-                        if not inline_elements in self.feature_matcher and not rc_elements in self.feature_matcher:
+                        if (target_nucleotides.lower() not in self.known_sequences
+                                and rc_target_nucleotides.lower() not in self.known_sequences):
                             feature_definitions = self.feature_library.get_definitions_by_name(seq_anno.name)
 
                             for feature_definition in feature_definitions:
@@ -368,7 +209,7 @@ class FeatureAnnotater():
                                     feature_doc = self.feature_library.get_document(feature_definition.identity)
 
                                     feature_seqs = FeatureLibrary.get_DNA_sequences(feature_definition, feature_doc)
-                                    
+
                                     if len(feature_seqs) > 0:
                                         feature_nucleotides = feature_seqs[0].elements.upper()
 
@@ -380,12 +221,7 @@ class FeatureAnnotater():
                                         self.logger.debug('target nucleotides: %s', target_nucleotides)
                                         self.logger.debug('feature nucleotides: %s', feature_nucleotides)
 
-                                        if rc_score > score:
-                                            best_score = rc_score
-                                            best_nucleotides = rc_target_nucleotides
-                                        else:
-                                            best_score = score
-                                            best_nucleotides = target_nucleotides
+                                        best_score = max(score, rc_score)
 
                                         if len(target_nucleotides) < len(feature_nucleotides):
                                             max_score = len(target_nucleotides)
@@ -399,17 +235,7 @@ class FeatureAnnotater():
                                                 parent_doc=target_doc, make_variant=True, strip_prefixes=strip_prefixes)
 
                                             if variant_definition:
-                                                sub_identities = []
-                                                for sub_comp in variant_definition.components:
-                                                    sub_identities.append(sub_comp.definition)
-
-                                                feature = Feature(feature_nucleotides,
-                                                                  variant_definition.identity,
-                                                                  variant_definition.roles,
-                                                                  sub_identities,
-                                                                  variant_definition.wasDerivedFrom)
-
-                                                self.feature_matcher.add_keyword(inline_elements, [feature])
+                                                self.known_sequences.add(target_nucleotides.lower())
 
                                                 self.logger.debug('Extended feature library with %s', variant_definition.identity)
 
@@ -417,135 +243,15 @@ class FeatureAnnotater():
 
         self.logger.info('Finished extending feature library')
 
-    def annotate_raw_sequences(self, raw_seqs, comp_IDs=[], min_target_length=0, complete_matches=False,
-                               strip_prefixes=[]):
-        annotated_comps = []
 
-        if not isinstance(raw_seqs, list):
-            raw_seqs = [raw_seqs]
-
-        if not isinstance(comp_IDs, list):
-            comp_IDs = [comp_IDs]
-
-        for i in range(0, len(raw_seqs)):
-            target_doc = sbol2.Document()
-
-            if i < len(comp_IDs):
-                comp_ID = comp_IDs[i]
-            else:
-                comp_ID = 'construct_' + str(i + 1)
-
-            target_comp = sbol2.ComponentDefinition(comp_ID, sbol2.BIOPAX_DNA, '1')
-            target_comp.sequence = sbol2.Sequence(comp_ID + '_seq', raw_seqs[i], sbol2.SBOL_ENCODING_IUPAC, '1')
-
-            annotated_comps.append(target_comp)
-
-            target_doc.addComponentDefinition(target_comp)
-
-            target_library = FeatureLibrary([target_doc])
-
-            self.annotate(target_library, min_target_length, True, complete_matches=complete_matches,
-                          strip_prefixes=strip_prefixes)
-
-        if len(annotated_comps) == 1:
-            return annotated_comps[0]
-        else:
-            return annotated_comps
-
-    def annotate(self, target_library, min_target_length, in_place=False, output_library=None, complete_matches=False,
-                 strip_prefixes=[], output_matches=False):
-        annotated_identities = []
-        output_match_lists = []
-
-        for target in target_library.features:
-            if self.__has_min_length(target, min_target_length):
-                self.logger.info('Annotating %s', target.identity)
-
-                inline_elements = ' '.join(target.nucleotides)
-                rc_elements = ' '.join(target.reverse_complement_nucleotides())
-
-                inline_matches = self.feature_matcher.extract_keywords(inline_elements, span_info=True)
-                rc_matches = self.feature_matcher.extract_keywords(rc_elements, span_info=True)
-
-                if len(inline_matches) > 0 or len(rc_matches) > 0:
-                    target_doc = target_library.get_document(target.identity)
-
-                    target_definition = target_doc.getComponentDefinition(target.identity)
-
-                    doc_index = target_library.get_document_index(target.identity)
-                    
-                    if output_library and doc_index < len(output_library.docs):
-                        output_doc = output_library.docs[doc_index]
-
-                        if in_place:
-                            definition_copy = FeatureLibrary.copy_component_definition(target_definition,
-                                                                                       target_doc,
-                                                                                       output_doc,
-                                                                                       min_seq_length=min_target_length,
-                                                                                       shallow_copy=True,
-                                                                                       strip_prefixes=strip_prefixes)
-                        else:
-                            definition_copy = FeatureLibrary.copy_component_definition(target_definition,
-                                                                                       target_doc,
-                                                                                       output_doc, True,
-                                                                                       min_target_length,
-                                                                                       shallow_copy=True,
-                                                                                       strip_prefixes=strip_prefixes)
-                    elif in_place:
-                        definition_copy = target_definition
-                    else:
-                        definition_copy = FeatureLibrary.copy_component_definition(target_definition, target_doc,
-                                                                                   target_doc, True,
-                                                                                   min_target_length,
-                                                                                   strip_prefixes=strip_prefixes)
-
-                    if definition_copy:
-                        copy_definitions = (not output_library or doc_index >= len(output_library.docs))
-
-                        output_match_list = self.__process_feature_matches(target_doc,
-                                                                           definition_copy,
-                                                                           inline_matches,
-                                                                           sbol2.SBOL_ORIENTATION_INLINE,
-                                                                           len(target.nucleotides),
-                                                                           copy_definitions=copy_definitions,
-                                                                           complete_matches=complete_matches,
-                                                                           output_matches=output_matches)
-                        output_match_list.extend(self.__process_feature_matches(target_doc,
-                                                                                definition_copy,
-                                                                                rc_matches,
-                                                                                sbol2.SBOL_ORIENTATION_REVERSE_COMPLEMENT,
-                                                                                len(target.nucleotides),
-                                                                                len(target.nucleotides) + 1,
-                                                                                copy_definitions,
-                                                                                complete_matches=complete_matches,
-                                                                                output_matches=output_matches))
-                        output_match_lists.append(output_match_list)
-
-                        annotated_identities.append(definition_copy.identity)
-                    else:
-                        self.logger.warning('%s was not annotated because its version could not be incremented.',
-                                        target.identity)
-
-                self.logger.info('Finished annotating %s', target.identity)
-        if output_matches:
-            return annotated_identities, output_match_lists
-        else:
-            return annotated_identities
-    
-    def build_indexes(self):
-        #self.feature_extractor = FeatureExtractor(feature_docs)
-        dna_path = 'test.fasta' #'/home/sophia/git_repo/SYNBICT/example/test.fasta'
-        index_prefix = 'test'
-        self.feature_extractor.write_fasta(dna_path)
-        # extract protein sequences and write to fasta
-        protein_path = "test_protein.fasta"
-        self.feature_extractor.write_protein_fasta(protein_path)
-        # build index for bwa
-        self.feature_extractor.build_index(dna_path, index_prefix, 'bwa')
-        # build index for blastn
-        self.feature_extractor.build_index(dna_path, index_prefix, 'blast')
-        # build index for minimap2
-        self.feature_extractor.build_index(dna_path, index_prefix, 'minimap2')
+def build_indexes(sources, index_prefix='test', store_path=PART_STORE_PATH):
+    """Stream the library XML ``sources`` once into the part store and the
+    library FASTA files (DNA for the aligners, protein for Prokka), then build
+    the BWA, BLAST and Minimap2 indexes over the DNA FASTA."""
+    dna_path = index_prefix + '.fasta'
+    PartStore.build(sources, store_path, dna_path, index_prefix + '_protein.fasta')
+    for tool in ('bwa', 'blast', 'minimap2'):
+        FeatureExtractor.build_index(dna_path, index_prefix, tool)
 
 
 def normalize_circular_matches(matches, target_length):
@@ -569,19 +275,20 @@ def normalize_circular_matches(matches, target_length):
 def curate(feature_library, target_library, output_library, output_files, extend_features, no_annotation,
            min_feature_length, min_target_length, extension_threshold, extension_suffix, in_place, minimal_output,
            no_pruning, deletion_roles, cover_offset, delete_flat, auto_swap, non_interactive, logger,
-           complete_matches=False, strip_prefixes=[], flashtext_mapping=True, bwa_mapping=False, minimap2_mapping=False,
-           blastn_mapping=False, prokka_mapping=False, prokka_mode='exact', exact_match=False, build_index=False, feature_annotater=None,
+           complete_matches=False, strip_prefixes=[], bwa_mapping=False, minimap2_mapping=False,
+           blastn_mapping=False, prokka_mapping=False, prokka_mode='exact', exact_match=False, build_index=False, feature_extender=None,
+           feature_extractor=None,
            circular=False, short_feature_matching=True, nms=False, pid_threshold=95.0):
     
     feature_curator = FeatureCurator(target_library, output_library)
 
-    if extend_features and not feature_annotater == None:
-        feature_curator.extend_features(feature_annotater,
+    if extend_features and feature_extender is not None:
+        feature_curator.extend_features(feature_extender,
                                         min_target_length,
                                         extension_threshold,
                                         strip_prefixes)
 
-        for extended_doc in feature_annotater.get_updated_documents():
+        for extended_doc in feature_extender.get_updated_documents():
             (extended_file_base, extended_file_extension) = os.path.splitext(extended_doc.name)
 
             if len(extension_suffix) > 0:
@@ -599,147 +306,141 @@ def curate(feature_library, target_library, output_library, output_files, extend
     else:
         annotated_features = []
         annotating_features = []
-        if(not flashtext_mapping):
-            doc = target_library.docs[0]
-            index_prefix = 'test'
-            inline_matches, rc_matches = [], []
+        doc = target_library.docs[0]
+        index_prefix = 'test'
+        inline_matches, rc_matches = [], []
 
-            # When short-feature matching is on, the aligner handles only
-            # >=14 bp (BLASTN's significance floor; also cleanly partitions the
-            # search) and the exhaustive ShortFeatureMatcher handles the
-            # [min_feature_length, 13] bp range below it, so the two do not
-            # overlap. FlashText is excluded (this whole branch is
-            # `not flashtext_mapping`); FlashText already matches short features.
-            aligner_min_length = max(min_feature_length, 14) if short_feature_matching else min_feature_length
+        # When short-feature matching is on, the aligner handles only
+        # >=14 bp (BLASTN's significance floor; also cleanly partitions the
+        # search) and the exhaustive ShortFeatureMatcher handles the
+        # [min_feature_length, 13] bp range below it, so the two do not
+        # overlap.
+        aligner_min_length = max(min_feature_length, 14) if short_feature_matching else min_feature_length
 
-            # ----- Circular plasmid support ---------------------------------
-            # A target is treated as circular if the user passed --circular or if
-            # its ComponentDefinition is already typed SO_CIRCULAR. For a circular
-            # target the query is extended by appending a prefix the length of the
-            # longest feature - 1, so a feature that spans the origin aligns as one
-            # contiguous block. Coordinates beyond the original length are mapped
-            # back in normalize_circular_matches / the annotator.
-            target_seq = sbol_sequence(doc)
-            target_length = len(target_seq)
-            target_cd = doc.componentDefinitions[0]
-            is_circular = circular or (sbol2.SO_CIRCULAR in target_cd.types)
+        # ----- Circular plasmid support ---------------------------------
+        # A target is treated as circular if the user passed --circular or if
+        # its ComponentDefinition is already typed SO_CIRCULAR. For a circular
+        # target the query is extended by appending a prefix the length of the
+        # longest feature - 1, so a feature that spans the origin aligns as one
+        # contiguous block. Coordinates beyond the original length are mapped
+        # back in normalize_circular_matches / the annotator.
+        target_seq = sbol_sequence(doc)
+        target_length = len(target_seq)
+        target_cd = doc.componentDefinitions[0]
+        is_circular = circular or (sbol2.SO_CIRCULAR in target_cd.types)
 
-            query_seq = None
-            if is_circular:
-                max_feature_length = max(
-                    (len(f.nucleotides) for f in feature_library.features), default=0)
-                overlap = max(0, min(max_feature_length - 1, target_length))
-                if overlap > 0:
-                    query_seq = target_seq + target_seq[:overlap]
-                if sbol2.SO_CIRCULAR not in target_cd.types:
-                    target_cd.types = target_cd.types + [sbol2.SO_CIRCULAR]
-                logger.info('Annotating %s as circular (origin overlap %s bp)',
-                            target_cd.displayId, overlap)
+        query_seq = None
+        if is_circular:
+            max_feature_length = feature_library.max_feature_length()
+            overlap = max(0, min(max_feature_length - 1, target_length))
+            if overlap > 0:
+                query_seq = target_seq + target_seq[:overlap]
+            if sbol2.SO_CIRCULAR not in target_cd.types:
+                target_cd.types = target_cd.types + [sbol2.SO_CIRCULAR]
+            logger.info('Annotating %s as circular (origin overlap %s bp)',
+                        target_cd.displayId, overlap)
 
-            # NMS must compare hits on the circle, not on the extended query: an
-            # origin-spanning feature ends past target_length and would otherwise
-            # never overlap (and so never suppress) the short parts at the 5' end,
-            # even though it suppresses their equivalents at the 3' end.
-            nms_target_length = target_length if (is_circular and query_seq is not None) else None
+        # NMS must compare hits on the circle, not on the extended query: an
+        # origin-spanning feature ends past target_length and would otherwise
+        # never overlap (and so never suppress) the short parts at the 5' end,
+        # even though it suppresses their equivalents at the 3' end.
+        nms_target_length = target_length if (is_circular and query_seq is not None) else None
 
-            if(bwa_mapping):
-                bwa = BwaAligner(index_prefix)
-                output_sam_path = 'aligned.sam'
-                bwa.align(doc, output_sam_path, exact_match, query_seq=query_seq)
-                mapper = SAMFeatureMapper('aligned.sam')
-                inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
-                                                                    is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
-                                                                    target_length=nms_target_length)
+        if(bwa_mapping):
+            bwa = BwaAligner(index_prefix)
+            output_sam_path = 'aligned.sam'
+            bwa.align(doc, output_sam_path, exact_match, query_seq=query_seq)
+            mapper = SAMFeatureMapper('aligned.sam')
+            inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
+                                                                is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
+                                                                target_length=nms_target_length)
 
-            elif(minimap2_mapping):
-                minimap2 = Minimap2Aligner(index_prefix)
-                output_sam_path = 'aligned.sam'
-                minimap2.align(doc, output_sam_path, exact_match, query_seq=query_seq)
-                mapper = SAMFeatureMapper('aligned.sam')
-                inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
-                                                                    is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
-                                                                    target_length=nms_target_length)
+        elif(minimap2_mapping):
+            minimap2 = Minimap2Aligner(index_prefix)
+            output_sam_path = 'aligned.sam'
+            minimap2.align(doc, output_sam_path, exact_match, query_seq=query_seq)
+            mapper = SAMFeatureMapper('aligned.sam')
+            inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
+                                                                is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
+                                                                target_length=nms_target_length)
 
-            elif(blastn_mapping):
-                output_sam_path = 'aligned.txt'
-                blast = BlastAligner(index_prefix)
-                blast.align(doc, output_sam_path, exact_match, query_seq=query_seq)
-                mapper = TableFeatureMapper('aligned.txt')
-                inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
-                                                                     pid_threshold=pid_threshold, apply_nms=nms,
-                                                                     target_length=nms_target_length)
+        elif(blastn_mapping):
+            output_sam_path = 'aligned.txt'
+            blast = BlastAligner(index_prefix)
+            blast.align(doc, output_sam_path, exact_match, query_seq=query_seq)
+            mapper = TableFeatureMapper('aligned.txt')
+            inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
+                                                                 pid_threshold=pid_threshold, apply_nms=nms,
+                                                                 target_length=nms_target_length)
 
-            if prokka_mapping:
-                prokka = ProkkaAligner(doc)
-                prokka.align()
+        if prokka_mapping:
+            prokka = ProkkaAligner(doc)
+            prokka.align()
 
-                outdir = Path("PROKKA_SYNBICT")
-                pattern = "PROKKA_SYNBICT.proteins.tmp.*.blast"
+            outdir = Path("PROKKA_SYNBICT")
+            pattern = "PROKKA_SYNBICT.proteins.tmp.*.blast"
 
-                matches = sorted(outdir.glob(pattern))
+            matches = sorted(outdir.glob(pattern))
 
-                if matches:
-                    blast_path = matches[-1]  # usually newest/last
-                    print("Using:", blast_path)
+            if matches:
+                blast_path = matches[-1]  # usually newest/last
+                print("Using:", blast_path)
 
-                    GFF_PATH = "PROKKA_SYNBICT/PROKKA_SYNBICT.gff"
-                    parser = ProkkaParser(GFF_PATH, blast_path)
-                    final_df = parser.parse_gff_and_blast()
-                    id_list = final_df[["protein_id"]]
-                    ids_seqs = [feature_annotater.feature_extractor.cds_id_map[cd] if cd in feature_annotater.feature_extractor.cds_id_map else None for cd in id_list['protein_id']]
-                    final_df["ids_sequence"] = ids_seqs
+                GFF_PATH = "PROKKA_SYNBICT/PROKKA_SYNBICT.gff"
+                parser = ProkkaParser(GFF_PATH, blast_path)
+                final_df = parser.parse_gff_and_blast()
+                # A part-store library carries its own CDS map; otherwise it
+                # comes from the FeatureExtractor built over the library.
+                cds_id_map = getattr(feature_library, 'cds_id_map', None)
+                if cds_id_map is None:
+                    cds_id_map = feature_extractor.cds_id_map
+                ids_seqs = [cds_id_map[cd] if cd in cds_id_map else None for cd in final_df['protein_id']]
+                final_df["ids_sequence"] = ids_seqs
 
-                    prokkaMapper = ProkkaTableFeatureMapper()
-                    prokka_inline_matches, prokka_rc_matches = prokkaMapper.extract_matches(final_df, mode=prokka_mode)
-                    inline_matches = prokkaMapper.extend_list(inline_matches, prokka_inline_matches)
-                    rc_matches = prokkaMapper.extend_list(rc_matches, prokka_rc_matches)
+                prokkaMapper = ProkkaTableFeatureMapper()
+                prokka_inline_matches, prokka_rc_matches = prokkaMapper.extract_matches(final_df, mode=prokka_mode)
+                inline_matches = prokkaMapper.extend_list(inline_matches, prokka_inline_matches)
+                rc_matches = prokkaMapper.extend_list(rc_matches, prokka_rc_matches)
 
-            # ----- Short-feature exhaustive matching (9-13 bp, always exact) --
-            # Seed-based aligners cannot report matches below ~14 bp; recover the
-            # [min_feature_length, 13] bp range by exact forward + reverse-
-            # complement substring search and merge into the same annotation
-            # pass. Always exact, regardless of exact_match / similar mode
-            # (approximate matching of <14 bp motifs is not specific).
-            if short_feature_matching and min_feature_length <= 13:
-                short_matcher = ShortFeatureMatcher(feature_library,
-                                                    min_length=min_feature_length,
-                                                    max_length=13)
-                short_query = query_seq if query_seq is not None else target_seq
-                short_inline, short_rc = short_matcher.extract_matches(short_query)
-                if nms:
-                    # The mappers already ran NMS over their own candidates, so the
-                    # short hits have to be suppressed here or they would sit on top
-                    # of the longer parts NMS just collapsed.
-                    short_inline, short_rc = suppress_short_matches(
-                        inline_matches + rc_matches, short_inline, short_rc,
-                        target_length=nms_target_length)
-                inline_matches = inline_matches + short_inline
-                rc_matches = rc_matches + short_rc
+        # ----- Short-feature exhaustive matching (9-13 bp, always exact) --
+        # Seed-based aligners cannot report matches below ~14 bp; recover the
+        # [min_feature_length, 13] bp range by exact forward + reverse-
+        # complement substring search and merge into the same annotation
+        # pass. Always exact, regardless of exact_match / similar mode
+        # (approximate matching of <14 bp motifs is not specific).
+        if short_feature_matching and min_feature_length <= 13:
+            short_matcher = ShortFeatureMatcher(feature_library,
+                                                min_length=min_feature_length,
+                                                max_length=13)
+            short_query = query_seq if query_seq is not None else target_seq
+            short_inline, short_rc = short_matcher.extract_matches(short_query)
+            if nms:
+                # The mappers already ran NMS over their own candidates, so the
+                # short hits have to be suppressed here or they would sit on top
+                # of the longer parts NMS just collapsed.
+                short_inline, short_rc = suppress_short_matches(
+                    inline_matches + rc_matches, short_inline, short_rc,
+                    target_length=nms_target_length)
+            inline_matches = inline_matches + short_inline
+            rc_matches = rc_matches + short_rc
 
-            if is_circular and query_seq is not None:
-                # Drop matches that fall entirely inside the appended origin overlap
-                # (they are duplicates of matches in the first copy). Matches that
-                # straddle the origin keep end > target_length so the annotator can
-                # emit a two-Range (wrap-around) SequenceAnnotation.
-                inline_matches = normalize_circular_matches(inline_matches, target_length)
-                rc_matches = normalize_circular_matches(rc_matches, target_length)
+        if is_circular and query_seq is not None:
+            # Drop matches that fall entirely inside the appended origin overlap
+            # (they are duplicates of matches in the first copy). Matches that
+            # straddle the origin keep end > target_length so the annotator can
+            # emit a two-Range (wrap-around) SequenceAnnotation.
+            inline_matches = normalize_circular_matches(inline_matches, target_length)
+            rc_matches = normalize_circular_matches(rc_matches, target_length)
 
-            simple = FeatureAnnotatorSimple(feature_library, inline_matches, rc_matches)
-            # this is a different annnotate function, belong to FeatureAnnotatorSimple class
-            # in_place must be threaded through, not pinned to True: annotate() derives
-            # copy_definitions from it, and with in_place the matched library parts are
-            # never embedded in the document that gets written -- every SequenceAnnotation
-            # then points at a definition URI that is not in the file, which readers such
-            # as SBOLCanvas follow to get the part's role and glyph. The FlashText path
-            # already honours -p/--in_place; this makes the aligner paths agree with it.
-            simple.annotate(inline_matches, rc_matches, target_library, min_feature_length,
-                            in_place=in_place, output_library=output_library, output_matches=False)
-        else:
-            (annotated_features, annotating_features) = feature_curator.annotate_features(feature_annotater,
-                                                                                        min_target_length,
-                                                                                        in_place,
-                                                                                        complete_matches,
-                                                                                        strip_prefixes)
+        simple = FeatureAnnotatorSimple(feature_library, inline_matches, rc_matches)
+        # this is a different annnotate function, belong to FeatureAnnotatorSimple class
+        # in_place must be threaded through, not pinned to True: annotate() derives
+        # copy_definitions from it, and with in_place the matched library parts are
+        # never embedded in the document that gets written -- every SequenceAnnotation
+        # then points at a definition URI that is not in the file, which readers such
+        # as SBOLCanvas follow to get the part's role and glyph.
+        simple.annotate(inline_matches, rc_matches, target_library, min_feature_length,
+                        in_place=in_place, output_library=output_library, output_matches=False)
 
         if minimal_output:
             for i in range(0, len(output_library.docs)):
@@ -846,7 +547,6 @@ def main(args=None):
     parser.add_argument('-T', '--target_URLs', nargs='*', default=[])
     
     # Mapping method arguments
-    parser.add_argument('-flashText', '--flashText_mapping', action='store_true')
     parser.add_argument('-bwa', '--bwa_mapping', action='store_true')
     parser.add_argument('-minimap2', '--minimap2_mapping', action='store_true')
     parser.add_argument('-blastn', '--blastn_mapping', action='store_true')
@@ -857,7 +557,7 @@ def main(args=None):
     parser.add_argument('-cir', '--circular', action='store_true',
                         help='Treat target sequences as circular plasmids so features spanning the origin are annotated')
     parser.add_argument('-nsf', '--no_short_feature_matching', action='store_true',
-                        help='Disable exhaustive exact matching of short features (<14 bp) that seed-based aligners cannot report. On by default for every non-FlashText mapping method.')
+                        help='Disable exhaustive exact matching of short features (<14 bp) that seed-based aligners cannot report. On by default.')
 
     parser.add_argument('-nms', '--nms', action='store_true',
                         help='Apply non-maximum suppression to overlapping hits, keeping the highest-scoring part per locus. Applies to BWA, Minimap2 and BLASTN. OFF by default -- this flag turns it on, there is no flag to turn it off. Note that NMS also drops a part nested inside a higher-scoring one, so with a library of composite cassettes (e.g. the Cello engineered_region parts) it deletes the RBS/CDS/terminator inside the cassette; do not enable it when the constituent parts are needed, as in circuit reconstruction.')
@@ -865,7 +565,19 @@ def main(args=None):
     parser.add_argument('-pid', '--pid_threshold', nargs='?', type=float, default=95.0,
                         help='Minimum coverage-weighted DNA identity (percent, identical bases / reference length) for a hit to be kept. Applies to BWA, Minimap2 and BLASTN. Only consulted for non-exact mapping, since an exact match is 100%% by definition. Default 95.')
 
+    parser.add_argument('-ps', '--part_store', nargs='?', default=None,
+                        help='Annotate against a part store written by -bi (test.parts.sqlite) instead of parsing the '
+                             'feature files. The library is then never loaded into memory: only the SBOL of the parts '
+                             'the aligner hits is read from the store. Use with -bwa, -minimap2 or -blastn and the '
+                             'index -bi built alongside the store; not with -e.')
+
     args = parser.parse_args(args)
+
+    if args.part_store:
+        if args.extend_features or args.build_index:
+            parser.error('-ps/--part_store cannot be combined with -e or -bi')
+        if not (args.bwa_mapping or args.minimap2_mapping or args.blastn_mapping or args.prokka_mapping):
+            parser.error('-ps/--part_store needs an aligner: -bwa, -minimap2, -blastn or -prokka')
 
     logger = logging.getLogger('synbict')
     logger.setLevel(logging.DEBUG)
@@ -968,10 +680,11 @@ def main(args=None):
 
     feature_docs = []
 
-    for feature_file in args.feature_files:
+    # -bi streams the feature files itself; -ps does not read them at all.
+    for feature_file in ([] if (args.part_store or args.build_index) else args.feature_files):
         feature_docs.append(load_sbol(feature_file))
 
-    if synbiohub:
+    if synbiohub and not args.part_store:
         for feature_URL in args.feature_URLs:
             feature_doc = sbol2.Document()
 
@@ -987,17 +700,29 @@ def main(args=None):
                 else:
                     raise
 
-    feature_library = FeatureLibrary(feature_docs)
-    feature_annotater = FeatureAnnotater(feature_library, int(args.min_feature_length))
-    feature_annotater.feature_extractor = FeatureExtractor(feature_docs) # assign feature_extractor to feature_annotater, which is used in build_indexes function
-    print("feature_annotater created: ", feature_annotater)
+    if args.build_index:
+        feature_library = feature_extender = feature_extractor = None
+    elif args.part_store:
+        if args.feature_files or args.feature_URLs:
+            logger.info('Using part store %s; the feature files are not loaded', args.part_store)
+        feature_library = StoreFeatureLibrary(PartStore(args.part_store))
+        feature_extender = None
+        feature_extractor = None
+    else:
+        feature_library = FeatureLibrary(feature_docs)
+        feature_extender = FeatureExtender(feature_library, int(args.min_feature_length)) if args.extend_features else None
+        # Only Prokka (CDS id -> part) reads the extractor, and it holds a
+        # second copy of every library sequence plus its translation. Built
+        # after FeatureLibrary, which adds definitions for orphan sequences.
+        feature_extractor = FeatureExtractor(feature_docs) if args.prokka_mapping else None
     # build index for blastn, bwa, minimap2, this is pre-calculated for fast mode
     if args.build_index: 
         if args.extend_features or not args.no_annotation:
-            feature_annotater.build_indexes() # should assign feature_extractor
+            # Libraries pulled from SynBioHub are already Documents; hand
+            # their XML to the same streaming reader as the files.
+            build_indexes(list(args.feature_files) + [doc.writeString().encode() for doc in feature_docs])
             logger.info('Finished building indexes')
     else:
-        print("feature_annotater extractor: ", feature_annotater.feature_extractor)
         if args.extend_features:
             target_docs = []
 
@@ -1039,8 +764,8 @@ def main(args=None):
                 args.no_annotation, int(args.min_feature_length), int(args.min_target_length),
                 float(args.extension_threshold), args.extension_suffix, args.in_place, args.minimal_output,
                 args.no_pruning, args.deletion_roles, int(args.cover_offset), args.delete_flat, args.auto_swap,
-                args.non_interactive, logger, args.complete_matches, args.strip_prefixes, args.flashText_mapping,
-                args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_annotater, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
+                args.non_interactive, logger, args.complete_matches, args.strip_prefixes,
+                args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
         else:
             for i in range(0, len(target_files)):
                 target_doc = load_target_file(target_files[i])
@@ -1059,8 +784,8 @@ def main(args=None):
                         args.no_annotation, int(args.min_feature_length), int(args.min_target_length),
                         float(args.extension_threshold), args.extension_suffix, args.in_place, args.minimal_output,
                         args.no_pruning, args.deletion_roles, int(args.cover_offset), args.delete_flat, args.auto_swap,
-                        args.non_interactive, logger, args.complete_matches, args.strip_prefixes, args.flashText_mapping,
-                        args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_annotater, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
+                        args.non_interactive, logger, args.complete_matches, args.strip_prefixes,
+                        args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
 
             if synbiohub:
                 for target_URL in args.target_URLs:
@@ -1092,8 +817,8 @@ def main(args=None):
                             args.no_annotation, int(args.min_feature_length), int(args.min_target_length),
                             float(args.extension_threshold), args.extension_suffix, args.in_place, args.minimal_output,
                             args.no_pruning, args.deletion_roles, int(args.cover_offset), args.delete_flat, args.auto_swap,
-                            args.non_interactive, logger, args.complete_matches, args.strip_prefixes, args.flashText_mapping,
-                            args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_annotater, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
+                            args.non_interactive, logger, args.complete_matches, args.strip_prefixes,
+                            args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
 
         logger.info('Finished curating')
 

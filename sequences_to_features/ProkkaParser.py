@@ -1,76 +1,118 @@
-import pandas as pd
 import re
+
+GFF_COLUMNS = ["seqid", "source", "type", "start", "end",
+               "score", "strand", "phase", "attributes"]
+
+TABLE_COLUMNS = GFF_COLUMNS + ["gene", "product", "locus_tag", "ID", "protein_name", "custom_db",
+                               "query_index", "identity_pct", "protein_id"]
+
+
+class ProkkaTable:
+    """The parsed Prokka result: a list of row dicts that also answers
+    ``table['column']`` (the column as a list) and ``table['column'] = values``.
+
+    Replaces the pandas DataFrame this used to be, which cost ~40 MB of import
+    for every SYNBICT run. Iterating yields the rows in order; a missing value
+    is None.
+    """
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def __getitem__(self, column):
+        return [row.get(column) for row in self.rows]
+
+    def __setitem__(self, column, values):
+        values = list(values)
+        if len(values) != len(self.rows):
+            raise ValueError(f'{len(values)} values for {len(self.rows)} rows')
+        for row, value in zip(self.rows, values):
+            row[column] = value
+
+
+def _gff_value(text):
+    # read_csv parsed the numeric GFF columns as integers
+    try:
+        return int(text)
+    except ValueError:
+        return text
 
 
 class ProkkaParser:
     def __init__(self, gff_path, blast_path):
         self.gff_path = gff_path
         self.blast_path = blast_path
-        self.merged_df = None
 
     def parse_gff_and_blast(self):
-        lines = []
+        """Join each CDS in Prokka's GFF to its BLASTP hits (CDS order = BLASTP
+        query number), keeping CDS without a hit, then append the non-CDS
+        features. Returns a ProkkaTable."""
+        cds_rows, other_rows = [], []
         with open(self.gff_path) as f:
             for line in f:
                 if line.startswith("##FASTA"):
                     break
-                if line.startswith("#"):
+                if line.startswith("#") or not line.strip():
                     continue
-                lines.append(line)
+                fields = line.rstrip("\n").split("\t")
+                fields += [None] * (len(GFF_COLUMNS) - len(fields))
+                row = {name: (_gff_value(value) if name in ("start", "end") and value is not None else value)
+                       for name, value in zip(GFF_COLUMNS, fields)}
 
-        df = pd.read_csv(
-            pd.io.common.StringIO("".join(lines)),
-            sep="\t",
-            header=None,
-            names=["seqid", "source", "type", "start", "end",
-                   "score", "strand", "phase", "attributes"],
-        )
+                # Pull common fields from the attributes string
+                row["gene"] = self.get_attr(row["attributes"], "gene")
+                row["product"] = self.get_attr(row["attributes"], "product")
+                row["locus_tag"] = self.get_attr(row["attributes"], "locus_tag")
+                row["ID"] = self.get_attr(row["attributes"], "ID")
 
-        # Pull common fields from the attributes string
-        df["gene"]       = df["attributes"].apply(lambda x: self.get_attr(x, "gene"))
-        df["product"]    = df["attributes"].apply(lambda x: self.get_attr(x, "product"))
-        df["locus_tag"]  = df["attributes"].apply(lambda x: self.get_attr(x, "locus_tag"))
-        df["ID"]         = df["attributes"].apply(lambda x: self.get_attr(x, "ID"))
+                ab = self.get_attr(row["attributes"], "database_protein.fasta")
+                row["protein_name"] = ab.split(":")[4] if isinstance(ab, str) else ""
+                row["custom_db"] = ab.split(":")[3] if isinstance(ab, str) else ""
 
-        ab = df["attributes"].apply(lambda x: self.get_attr(x, "database_protein.fasta"))
-        df["protein_name"] = [x.split(":")[4] if isinstance(x, str) else "" for x in ab]
-        df["custom_db"]    = [x.split(":")[3] if isinstance(x, str) else "" for x in ab]
+                (cds_rows if row["type"] == "CDS" else other_rows).append(row)
 
-        # Split CDS vs non-CDS — use .copy() to avoid SettingWithCopyWarning
-        only_cds_df = df[df["type"] == "CDS"].copy().reset_index(drop=True)
-        not_cds_df  = df[df["type"] != "CDS"].copy().reset_index(drop=True)
+        hits_by_query = {}
+        for hit in self.parse_blast_hits():
+            hits_by_query.setdefault(hit["query_index"], []).append(hit)
 
-        only_cds_df["query_index"] = only_cds_df.index
+        rows = []
+        for query_index, cds in enumerate(cds_rows):
+            cds["query_index"] = query_index
+            for hit in hits_by_query.get(query_index, [None]):
+                row = dict(cds)
+                row["identity_pct"] = hit["identity_pct"] if hit else None
+                row["protein_id"] = hit["protein_id"] if hit else None
+                rows.append(row)
+        for row in other_rows:
+            row.update(query_index=None, identity_pct=None, protein_id=None)
+            rows.append(row)
 
-        df_blast = self.parse_blast_to_dataframe()
+        # The pandas version always produced identity_pct as a float column
+        # (93.0, missing = NaN): concatenating the non-CDS rows upcast it even
+        # when there were none. The number is written into variant
+        # descriptions ("93.0% identical"), so keep it a float, NaN if missing.
+        for row in rows:
+            row["identity_pct"] = float("nan") if row["identity_pct"] is None else float(row["identity_pct"])
 
-        merged_df = only_cds_df.merge(df_blast, on="query_index", how="left")
-
-        # Build not_cds rows with all columns, filled with pd.NA
-        # Use reindex so no column-by-column assignment is needed (avoids warning + FutureWarning)
-        not_cds_df = (
-            not_cds_df
-            .reindex(columns=merged_df.columns)   # adds missing cols as NaN in one shot
-        )
-
-        # Concatenate — both frames now have identical columns and proper dtypes
-        final_df = pd.concat([merged_df, not_cds_df], ignore_index=True)
-
-        return final_df
+        return ProkkaTable(rows)
 
     def get_attr(self, attr_str, key):
-        if pd.isna(attr_str):
+        if attr_str is None:
             return None
         for item in str(attr_str).split(";"):
             if item.startswith(key + "=") or key in item:
                 return item.split("=", 1)[1]
         return None
 
-    def parse_blast_to_dataframe(self):
+    def parse_blast_hits(self):
         """
-        Parse BLASTP text output into a pandas DataFrame.
-
-        Columns:
+        Parse BLASTP text output into a list of dicts with
             query_index  : int  (0-based query number)
             identity_pct : int  (percentage identity)
             protein_id   : str  (FASTA header ID)
@@ -116,4 +158,4 @@ class ProkkaParser:
                     })
                     current_header = None
 
-        return pd.DataFrame(rows, columns=["query_index", "identity_pct", "protein_id"])
+        return rows

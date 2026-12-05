@@ -1,7 +1,6 @@
 from .FeatureAnnotatorBase import FeatureAnnotatorSimple
 from .Feature import Feature
 import json, pysam, math
-import pandas as pd
 def canonical_intervals(start, end, target_length=None):
     """Map a half-open query interval onto the target, as a list of intervals.
 
@@ -158,9 +157,10 @@ class ProkkaTableFeatureMapper:
         return protein_matches
 
 
-    def extract_matches(self, cds_df: pd.DataFrame, min_feature_length=40, mode='exact'):
+    def extract_matches(self, cds_df, min_feature_length=40, mode='exact'):
         """
-        Build inline_matches / rc_matches from Prokka-parsed CDS dataframe.
+        Build inline_matches / rc_matches from the ProkkaTable (rows of dicts)
+        that ProkkaParser.parse_gff_and_blast returns.
 
         mode='exact'   -> keep only identity_pct == 100.0 (exact protein match)
         mode='similar' -> keep all identity_pct < 100%, exclude "hypothetical protein"
@@ -190,7 +190,7 @@ class ProkkaTableFeatureMapper:
                 return True
             return "hypothetical" in str(product).lower()
 
-        for _, row in cds_df.iterrows():
+        for row in cds_df:
             start = int(row["start"])
             end = int(row["end"])
             strand = str(row.get("strand", "+")).strip()
