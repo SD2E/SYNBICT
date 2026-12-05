@@ -9,7 +9,7 @@ This project depends on Python 3.
 
 ### Quick install
 
-**Minimum install** (covers `-flashText`, `-bwa`, `-minimap2`, and `-blastn` modes):
+**Minimum install** (covers `-bwa`, `-minimap2`, and `-blastn` modes):
 
 ```bash
 # 1. Clone the repo
@@ -145,7 +145,7 @@ If you want to visualize circuits, you need to install matplotlib and the fork o
 
 ## sequences_to_features
 
-Annotates sequences in SBOL, GenBank, or FASTA target files using a feature library. Supports FlashText (exact string matching), BWA, Minimap2, BLASTN, and Prokka (protein-level) annotation methods.
+Annotates sequences in SBOL, GenBank, or FASTA target files using a feature library. Supports BWA, Minimap2, and BLASTN (DNA-level) and Prokka (protein-level) annotation methods. FlashText (exact string matching) has been removed: its trie cost ~360 bytes per library base, and the aligners with `-exact` cover exact matching.
 
 ---
 
@@ -180,9 +180,9 @@ python -m sequences_to_features [arguments]
 
 ### Workflow
 
-#### Step 1 — Build the alignment index (required for BWA / Minimap2 / BLASTN)
+#### Step 1 — Build the alignment index and part store
 
-This pre-computes indexes for BWA, BLASTN, and Minimap2 from your feature library. Only needed once per library.
+This pre-computes, from your feature library, everything annotation reads. Only needed once per library; rebuild it whenever the library changes.
 
 ```bash
 python -m sequences_to_features \
@@ -191,23 +191,20 @@ python -m sequences_to_features \
     -bi
 ```
 
-This writes `test.fasta` and index files (`test.*`) to the current directory.
+This writes to the current directory:
 
-> **FlashText** does not require a pre-built index and can be used without `-bi`.
+| File | Contents |
+|------|----------|
+| `test.fasta` | every library DNA part, for the aligners |
+| `test.*` | the BWA, BLAST and Minimap2 indexes built from `test.fasta` |
+| `test_protein.fasta` | the translated CDS parts (`CDS_000001`, …), for Prokka |
+| `test.parts.sqlite` | the part store: each part's sequence and metadata, plus its SBOL, one fragment per part (see [Part store](#part-store--annotate-without-loading-the-library)) |
+
+`-bi` streams the library XML with lxml one element at a time instead of loading it into pySBOL2, so it needs little memory even for large libraries (a 100 MB library: 17 s and 88 MB, against 374 s and 2.5 GB when it was loaded into pySBOL2).
 
 ---
 
 #### Step 2 — Annotate a target file
-
-##### FlashText (exact string matching — no index required)
-
-```bash
-python -m sequences_to_features \
-    -n http://mynamespace.org \
-    -f example/jet_libs/CIDAR_MoClo_*.xml \
-    -t 11508_addgene_out.xml \
-    -flashText -np -o 11508_out.xml
-```
 
 ##### BWA — similar match
 
@@ -249,6 +246,36 @@ python -m sequences_to_features \
     -blastn -np -o 11508_out.xml
 ```
 
+##### Part store — annotate without loading the library
+
+With `-f`, every run parses the whole library into pySBOL2 objects, which take
+roughly 18× the XML in memory. Annotation only needs each part's sequence and
+identity, plus the full SBOL of the few parts the aligner actually hits. Pass
+`-ps test.parts.sqlite` instead of `-f` to annotate against the part store
+written by `-bi`: the library is not loaded, and only the SBOL of the hit parts
+(and the sequences and sub-parts they reference) is read from the store. The
+output is the same as with `-f`.
+
+```bash
+python -m sequences_to_features \
+    -n http://mynamespace.org \
+    -ps test.parts.sqlite \
+    -t 11508_addgene_out.xml \
+    -blastn -np -o 11508_out.xml
+```
+
+On the ten SeqImprove libraries (4 MB of XML), annotating one Addgene plasmid
+with BLASTN peaks at 83 MiB with `-ps`, against 152 MiB with `-f` and 221 MiB
+with the former FlashText path. The saving grows with the library: on a
+100 MB library, 121 MB with `-ps` against 1.8 GB with `-f`.
+
+* Use the store with the index built in the same `-bi` run; both describe the
+  same parts.
+* `-ps` needs an aligner (`-bwa`, `-minimap2`, `-blastn` or `-prokka`) and
+  cannot be combined with `-e` (extending the library needs it loaded) or `-bi`.
+* The store is one read-only SQLite file that can be cached and shared between
+  processes or threads; use one `StoreFeatureLibrary` per annotation run.
+
 ##### Circular plasmid — annotate features that span the origin
 
 Add `-cir` to any of the BWA / Minimap2 / BLASTN commands when the target is a
@@ -269,7 +296,7 @@ python -m sequences_to_features \
 ##### Short-feature matching (9-13 bp) — on by default
 
 Seed-based aligners cannot report matches shorter than ~14 bp against a
-plasmid-length query. For every non-FlashText method (BWA, Minimap2, BLASTN),
+plasmid-length query. For every alignment method (BWA, Minimap2, BLASTN),
 SYNBICT complements alignment with an exhaustive exact substring search (forward
 and reverse complement) over library features of 9-13 bp, merged into the same
 annotation pass so the two methods jointly cover the full part-length range. This
@@ -339,7 +366,7 @@ python -m sequences_to_features \
 
 ### Protein Annotation (Prokka)
 
-Prokka runs alongside any of the DNA alignment tools (BWA, Minimap2, BLASTN, or FlashText) to add protein-level matches. It requires `prokka` on PATH and a `database_protein.fasta` file in the working directory.
+Prokka runs alongside any of the DNA alignment tools (BWA, Minimap2, or BLASTN) to add protein-level matches. It requires `prokka` on PATH and a `database_protein.fasta` file in the working directory.
 
 ##### BWA + Prokka
 
@@ -409,16 +436,16 @@ Argument | Short Arg | Type | Description | Example
 
 #### Alignment tool arguments for sequences\_to\_features.py
 
-By default, SYNBICT uses FlashText for sequence annotation. The following flags switch to alternative alignment-based methods. BWA, Minimap2, and BLAST perform DNA-level alignment; Prokka performs protein-level annotation and can be run alongside any of the DNA alignment tools.
+Annotation needs one of the alignment methods below, and an index built with `-bi`. BWA, Minimap2, and BLAST perform DNA-level alignment; Prokka performs protein-level annotation and can be run alongside any of the DNA alignment tools.
 
 Argument | Short Arg | Type | Description | Example
 ---- | --- | --- | --- | ---
-`--flashText_mapping` | `-flashText` | `Boolean` | **Required (one of)**. Use FlashText for annotation (default method). | `-flashText`
-`--bwa_mapping` | `-bwa` | `Boolean` | **Required (one of)**. Use BWA MEM for DNA alignment instead of FlashText. Requires a pre-built BWA index. | `-bwa`
-`--minimap2_mapping` | `-minimap2` | `Boolean` | **Required (one of)**. Use Minimap2 for DNA alignment instead of FlashText. Requires a pre-built index. | `-minimap2`
-`--blastn_mapping` | `-blastn` | `Boolean` | **Required (one of)**. Use BLASTN for DNA alignment instead of FlashText. Requires a pre-built BLAST index. | `-blastn`
+`--bwa_mapping` | `-bwa` | `Boolean` | **Required (one of)**. Use BWA MEM for DNA alignment. Requires a pre-built BWA index. | `-bwa`
+`--minimap2_mapping` | `-minimap2` | `Boolean` | **Required (one of)**. Use Minimap2 for DNA alignment. Requires a pre-built index. | `-minimap2`
+`--blastn_mapping` | `-blastn` | `Boolean` | **Required (one of)**. Use BLASTN for DNA alignment. Requires a pre-built BLAST index. | `-blastn`
 `--exact_mapping` | `-exact` | `Boolean` | **Optional**. Require exact (100% identity) matches when using BWA, Minimap2, or BLASTN. Default is similar matching. | `-exact`
-`--build_index` | `-bi` | `Boolean` | **Optional**. Build the alignment index from the feature library before running. | `-bi`
+`--build_index` | `-bi` | `Boolean` | **Optional**. Build the alignment indexes, the library FASTA files and the part store (`test.parts.sqlite`) from the feature files, then exit without annotating. | `-bi`
+`--part_store` | `-ps` | `String` | **Optional**. Annotate against a part store written by `-bi` instead of loading the feature files; only the SBOL of the hit parts is read. Needs an aligner; not with `-e` or `-bi`. | `-ps test.parts.sqlite`
 `--circular` | `-cir` | `Boolean` | **Optional**. Treat target sequences as circular plasmids so that features spanning the origin are annotated. A target is also treated as circular if its `ComponentDefinition` is typed `SO_CIRCULAR` (`SO:0000988`). Applies to the BWA, Minimap2, and BLASTN methods. Origin-spanning matches are written as a single annotation with two `Range` locations, and the annotated target is typed `SO_CIRCULAR`. | `-cir`
 `--prokka_mapping` | `-prokka` | `Boolean` | **Optional**. Run Prokka protein annotation in addition to the selected DNA alignment method. Requires `prokka` on PATH and a `database_protein.fasta` file in the working directory. | `-prokka`
 `--prokka_mode` | `-prokka_mode` | `String` | **Optional**. Controls which Prokka protein matches are kept. `exact`: 100% protein identity only. `similar`: any identity, excludes hypothetical proteins. `all`: keep all matches regardless of identity or product name. Default is `exact`. | `-prokka_mode similar`
@@ -438,27 +465,31 @@ Argument | Short Arg | Type | Description | Example
 ### Python API example
 
 ```python
+import glob
 import sbol2
-from sequences_to_features import FeatureLibrary, FeatureAnnotater
+from sequences_to_features.sequences_to_features import build_indexes, main
+from sequences_to_features.PartStore import PartStore, StoreFeatureLibrary
 
 sbol2.setHomespace('http://mynamespace.org')
-sbol2.Config.setOption('validate', False)
-sbol2.Config.setOption('sbol_typed_uris', False)
 
-feature_doc = sbol2.Document()
-feature_doc.read('[YOUR_LIBRARY_FILE].xml') # library file
+# Once per library: stream the library files (or bytes holding SBOL XML)
+# into test.parts.sqlite, test.fasta, test_protein.fasta and the
+# BWA / BLAST / Minimap2 indexes (test.*) in the current directory
+build_indexes(glob.glob('example/jet_libs/CIDAR_MoClo_*.xml'))
 
-feature_library = FeatureLibrary([feature_doc])
-annotater = FeatureAnnotater(feature_library, min_feature_length=40)
+# Annotate against the store
+main(['-n', 'http://mynamespace.org', '-ps', 'test.parts.sqlite',
+      '-t', 'my_construct.fasta', '-blastn', '-np', '-ni',
+      '-o', 'my_construct_annotated.xml'])
 
-annotated_comp = annotater.annotate_raw_sequences(
-    'ATGCGT...', 'my_construct', min_target_length=0
-)
-
-out = sbol2.Document()
-out.addComponentDefinition(annotated_comp)
-out.write('my_construct_annotated.xml')
+# Look parts up without loading the library
+library = StoreFeatureLibrary(PartStore('test.parts.sqlite'))
+feature = library.get_feature('https://synbioks.org/public/CIDAR_MoClo_Toolkit_Densmore_Lab/R0040/1')
+definition = library.get_definition(feature.identity)   # pySBOL2 ComponentDefinition
+print(definition.displayId, len(feature.nucleotides))
 ```
+
+`FeatureAnnotater` (the FlashText annotator) has been removed.
 
 ---
 
