@@ -25,3 +25,7 @@ aligned.txt.log
 
 # test_bundle run output
 test_bundle/out/
+
+# Prokka 1.14.6 release, extracted in the repo root as the README describes
+/prokka-1.14.6/
+/v1.14.6.tar.gz*
