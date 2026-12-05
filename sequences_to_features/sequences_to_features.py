@@ -374,7 +374,12 @@ def curate(feature_library, target_library, output_library, output_files, extend
                                                                  target_length=nms_target_length)
 
         if prokka_mapping:
-            prokka = ProkkaAligner(doc)
+            # The protein FASTA -bi wrote alongside the DNA index: its
+            # CDS_000001... headers are what cds_id_map decodes.
+            protein_db = index_prefix + '_protein.fasta'
+            if not os.path.exists(protein_db):
+                raise FileNotFoundError(f'{protein_db} not found; build it with -bi')
+            prokka = ProkkaAligner(doc, database_path=protein_db)
             prokka.align()
 
             outdir = Path("PROKKA_SYNBICT")

@@ -366,7 +366,7 @@ python -m sequences_to_features \
 
 ### Protein Annotation (Prokka)
 
-Prokka runs alongside any of the DNA alignment tools (BWA, Minimap2, or BLASTN) to add protein-level matches. It requires `prokka` on PATH and a `database_protein.fasta` file in the working directory.
+Prokka runs alongside any of the DNA alignment tools (BWA, Minimap2, or BLASTN) to add protein-level matches. It requires `prokka` on PATH and uses `test_protein.fasta`, written by `-bi`, as its protein database. Its hits are mapped back to library parts by CDS number (`CDS_000001`, …), which counts the library's CDS parts in file order; so with `-f`, pass the same feature files in the same order as for `-bi` (with `-ps` the store always matches).
 
 ##### BWA + Prokka
 
@@ -447,7 +447,7 @@ Argument | Short Arg | Type | Description | Example
 `--build_index` | `-bi` | `Boolean` | **Optional**. Build the alignment indexes, the library FASTA files and the part store (`test.parts.sqlite`) from the feature files, then exit without annotating. | `-bi`
 `--part_store` | `-ps` | `String` | **Optional**. Annotate against a part store written by `-bi` instead of loading the feature files; only the SBOL of the hit parts is read. Needs an aligner; not with `-e` or `-bi`. | `-ps test.parts.sqlite`
 `--circular` | `-cir` | `Boolean` | **Optional**. Treat target sequences as circular plasmids so that features spanning the origin are annotated. A target is also treated as circular if its `ComponentDefinition` is typed `SO_CIRCULAR` (`SO:0000988`). Applies to the BWA, Minimap2, and BLASTN methods. Origin-spanning matches are written as a single annotation with two `Range` locations, and the annotated target is typed `SO_CIRCULAR`. | `-cir`
-`--prokka_mapping` | `-prokka` | `Boolean` | **Optional**. Run Prokka protein annotation in addition to the selected DNA alignment method. Requires `prokka` on PATH and a `database_protein.fasta` file in the working directory. | `-prokka`
+`--prokka_mapping` | `-prokka` | `Boolean` | **Optional**. Run Prokka protein annotation in addition to the selected DNA alignment method. Requires `prokka` on PATH and the `test_protein.fasta` written by `-bi`. | `-prokka`
 `--prokka_mode` | `-prokka_mode` | `String` | **Optional**. Controls which Prokka protein matches are kept. `exact`: 100% protein identity only. `similar`: any identity, excludes hypothetical proteins. `all`: keep all matches regardless of identity or product name. Default is `exact`. | `-prokka_mode similar`
 
 #### Annotation pruning arguments for sequences\_to\_features.py
