@@ -191,12 +191,18 @@ class ProkkaTableFeatureMapper:
             return "hypothetical" in str(product).lower()
 
         for row in cds_df:
-            start = int(row["start"])
+            # GFF start/end are 1-based inclusive; every other mapper hands the
+            # annotator 0-based half-open query coords (and add_location_ranges
+            # adds the +1 back), so shift the start here. Without the shift the
+            # Range came out one base short and one base to the right, and the
+            # short slice no longer matched the library part, so an exact hit
+            # was written as a spurious _v1 variant.
             end = int(row["end"])
+            start = int(row["start"]) - 1
             strand = str(row.get("strand", "+")).strip()
             type = row["type"]
 
-            feature_len = abs(end - start) + 1
+            feature_len = end - start
             if feature_len < min_feature_length:
                 continue
 
