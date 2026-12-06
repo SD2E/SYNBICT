@@ -1,7 +1,9 @@
 import logging
 import argparse
 import os
+import shutil
 import sys
+import tempfile
 import requests
 import json
 
@@ -346,66 +348,76 @@ def curate(feature_library, target_library, output_library, output_files, extend
         # even though it suppresses their equivalents at the 3' end.
         nms_target_length = target_length if (is_circular and query_seq is not None) else None
 
-        if(bwa_mapping):
-            bwa = BwaAligner(index_prefix)
-            output_sam_path = 'aligned.sam'
-            bwa.align(doc, output_sam_path, exact_match, query_seq=query_seq)
-            mapper = SAMFeatureMapper('aligned.sam')
-            inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
-                                                                is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
-                                                                target_length=nms_target_length)
+        # Every aligner call gets its own scratch directory. bwa and minimap2
+        # both wrote ./aligned.sam and Prokka wrote ./PROKKA_SYNBICT, so two
+        # curate() calls sharing a working directory -- a benchmark fanning out
+        # over targets, or a threaded server -- raced on those paths and parsed
+        # each other's output (or a half-written file).
+        align_dir = tempfile.mkdtemp(prefix='synbict_align_')
+        try:
+            if(bwa_mapping):
+                bwa = BwaAligner(index_prefix)
+                output_sam_path = os.path.join(align_dir, 'aligned.sam')
+                bwa.align(doc, output_sam_path, exact_match, query_seq=query_seq)
+                mapper = SAMFeatureMapper(output_sam_path)
+                inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
+                                                                    is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
+                                                                    target_length=nms_target_length)
 
-        elif(minimap2_mapping):
-            minimap2 = Minimap2Aligner(index_prefix)
-            output_sam_path = 'aligned.sam'
-            minimap2.align(doc, output_sam_path, exact_match, query_seq=query_seq)
-            mapper = SAMFeatureMapper('aligned.sam')
-            inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
-                                                                is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
-                                                                target_length=nms_target_length)
+            elif(minimap2_mapping):
+                minimap2 = Minimap2Aligner(index_prefix)
+                output_sam_path = os.path.join(align_dir, 'aligned.sam')
+                minimap2.align(doc, output_sam_path, exact_match, query_seq=query_seq)
+                mapper = SAMFeatureMapper(output_sam_path)
+                inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
+                                                                    is_bowtie2=False, pid_threshold=pid_threshold, apply_nms=nms,
+                                                                    target_length=nms_target_length)
 
-        elif(blastn_mapping):
-            output_sam_path = 'aligned.txt'
-            blast = BlastAligner(index_prefix)
-            blast.align(doc, output_sam_path, exact_match, query_seq=query_seq)
-            mapper = TableFeatureMapper('aligned.txt')
-            inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
-                                                                 pid_threshold=pid_threshold, apply_nms=nms,
-                                                                 target_length=nms_target_length)
+            elif(blastn_mapping):
+                output_sam_path = os.path.join(align_dir, 'aligned.txt')
+                blast = BlastAligner(index_prefix)
+                blast.align(doc, output_sam_path, exact_match, query_seq=query_seq)
+                mapper = TableFeatureMapper(output_sam_path)
+                inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
+                                                                     pid_threshold=pid_threshold, apply_nms=nms,
+                                                                     target_length=nms_target_length)
 
-        if prokka_mapping:
-            # The protein FASTA -bi wrote alongside the DNA index: its
-            # CDS_000001... headers are what cds_id_map decodes.
-            protein_db = index_prefix + '_protein.fasta'
-            if not os.path.exists(protein_db):
-                raise FileNotFoundError(f'{protein_db} not found; build it with -bi')
-            prokka = ProkkaAligner(doc, database_path=protein_db)
-            prokka.align()
+            if prokka_mapping:
+                # The protein FASTA -bi wrote alongside the DNA index: its
+                # CDS_000001... headers are what cds_id_map decodes.
+                protein_db = index_prefix + '_protein.fasta'
+                if not os.path.exists(protein_db):
+                    raise FileNotFoundError(f'{protein_db} not found; build it with -bi')
+                prokka_dir = os.path.join(align_dir, 'PROKKA_SYNBICT')
+                prokka = ProkkaAligner(doc, output_dir=prokka_dir, database_path=protein_db)
+                prokka.align()
 
-            outdir = Path("PROKKA_SYNBICT")
-            pattern = "PROKKA_SYNBICT.proteins.tmp.*.blast"
+                outdir = Path(prokka_dir)
+                pattern = "PROKKA_SYNBICT.proteins.tmp.*.blast"
 
-            matches = sorted(outdir.glob(pattern))
+                matches = sorted(outdir.glob(pattern))
 
-            if matches:
-                blast_path = matches[-1]  # usually newest/last
-                print("Using:", blast_path)
+                if matches:
+                    blast_path = matches[-1]  # usually newest/last
+                    logger.debug('Prokka protein BLAST output: %s', blast_path)
 
-                GFF_PATH = "PROKKA_SYNBICT/PROKKA_SYNBICT.gff"
-                parser = ProkkaParser(GFF_PATH, blast_path)
-                final_df = parser.parse_gff_and_blast()
-                # A part-store library carries its own CDS map; otherwise it
-                # comes from the FeatureExtractor built over the library.
-                cds_id_map = getattr(feature_library, 'cds_id_map', None)
-                if cds_id_map is None:
-                    cds_id_map = feature_extractor.cds_id_map
-                ids_seqs = [cds_id_map[cd] if cd in cds_id_map else None for cd in final_df['protein_id']]
-                final_df["ids_sequence"] = ids_seqs
+                    GFF_PATH = os.path.join(prokka_dir, 'PROKKA_SYNBICT.gff')
+                    parser = ProkkaParser(GFF_PATH, blast_path)
+                    final_df = parser.parse_gff_and_blast()
+                    # A part-store library carries its own CDS map; otherwise it
+                    # comes from the FeatureExtractor built over the library.
+                    cds_id_map = getattr(feature_library, 'cds_id_map', None)
+                    if cds_id_map is None:
+                        cds_id_map = feature_extractor.cds_id_map
+                    ids_seqs = [cds_id_map[cd] if cd in cds_id_map else None for cd in final_df['protein_id']]
+                    final_df["ids_sequence"] = ids_seqs
 
-                prokkaMapper = ProkkaTableFeatureMapper()
-                prokka_inline_matches, prokka_rc_matches = prokkaMapper.extract_matches(final_df, mode=prokka_mode)
-                inline_matches = prokkaMapper.extend_list(inline_matches, prokka_inline_matches)
-                rc_matches = prokkaMapper.extend_list(rc_matches, prokka_rc_matches)
+                    prokkaMapper = ProkkaTableFeatureMapper()
+                    prokka_inline_matches, prokka_rc_matches = prokkaMapper.extract_matches(final_df, mode=prokka_mode)
+                    inline_matches = prokkaMapper.extend_list(inline_matches, prokka_inline_matches)
+                    rc_matches = prokkaMapper.extend_list(rc_matches, prokka_rc_matches)
+        finally:
+            shutil.rmtree(align_dir, ignore_errors=True)
 
         # ----- Short-feature exhaustive matching (9-13 bp, always exact) --
         # Seed-based aligners cannot report matches below ~14 bp; recover the
