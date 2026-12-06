@@ -38,7 +38,6 @@ class ProkkaAligner():
             PROKKA_BIN, 
             '--debug', 
             '--quiet',
-            '--rfam', 
             '--proteins', 
             self.database_path,
             '--outdir', output_path, 
