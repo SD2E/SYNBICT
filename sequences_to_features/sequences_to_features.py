@@ -462,8 +462,18 @@ def curate(feature_library, target_library, output_library, output_files, extend
         # target being annotated -- not min_feature_length, the floor on the
         # library parts, which the mappers have already applied. Passing the
         # latter here left -m/--min_target_length with no effect at all.
-        simple.annotate(inline_matches, rc_matches, target_library, min_target_length,
-                        in_place=in_place, output_library=output_library, output_matches=False)
+        annotated_identities = simple.annotate(
+            inline_matches, rc_matches, target_library, min_target_length,
+            in_place=in_place, output_library=output_library, output_matches=False)
+
+        # Which target documents came out annotated. This used to ask
+        # target_library.get_non_updated_indices(), but nothing marks the target
+        # library as updated any more -- FeatureAnnotatorBase stopped calling
+        # update() -- so the set of non-updated indices was always every index
+        # and every successful run logged that it had failed to annotate.
+        # annotate() already reports the targets it annotated; ask it instead.
+        annotated_indices = {target_library.get_document_index(identity)
+                             for identity in annotated_identities}
 
         if minimal_output:
             for i in range(0, len(output_library.docs)):
@@ -471,9 +481,10 @@ def curate(feature_library, target_library, output_library, output_files, extend
                     logger.warning('Failed to annotate %s, possibly no constructs found with minimum length %s',
                                    target_library.docs[i].name, min_target_length)
         else:
-            for i in target_library.get_non_updated_indices():
-                logger.warning('Failed to annotate %s, possibly no constructs found with minimum length %s',
-                               target_library.docs[i].name, min_target_length)
+            for i in range(0, len(target_library.docs)):
+                if i not in annotated_indices:
+                    logger.warning('Failed to annotate %s, possibly no constructs found with minimum length %s',
+                                   target_library.docs[i].name, min_target_length)
 
     if not no_pruning:
         feature_pruner = FeaturePruner(feature_library, set(deletion_roles))
