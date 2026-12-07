@@ -450,16 +450,37 @@ class PartStore:
 
 class CdsIdMap:
     """Read-only mapping from Prokka protein ids (CDS_000001) to part identities,
-    with the ``in`` / ``[]`` interface of ``FeatureExtractor.cds_id_map``."""
+    with the ``in`` / ``[]`` / ``get`` interface of
+    ``FeatureExtractor.cds_id_map``.
+
+    Lookups are memoised, misses included. Prokka reports one row per CDS it
+    called, so a target carrying several copies of a part asks for the same
+    protein id repeatedly; without the cache each copy is another query. The
+    cache holds an entry per distinct id Prokka reported, not per library part,
+    so it stays proportional to the target rather than to the library.
+    """
 
     def __init__(self, store):
         self._store = store
+        self._seen = {}
+
+    def _lookup(self, cds_id):
+        try:
+            return self._seen[cds_id]
+        except KeyError:
+            identity = self._store.identity_for_cds_id(cds_id)
+            self._seen[cds_id] = identity
+            return identity
+
+    def get(self, cds_id, default=None):
+        identity = self._lookup(cds_id)
+        return default if identity is None else identity
 
     def __contains__(self, cds_id):
-        return self._store.identity_for_cds_id(cds_id) is not None
+        return self._lookup(cds_id) is not None
 
     def __getitem__(self, cds_id):
-        identity = self._store.identity_for_cds_id(cds_id)
+        identity = self._lookup(cds_id)
         if identity is None:
             raise KeyError(cds_id)
         return identity

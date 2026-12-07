@@ -406,10 +406,12 @@ def curate(feature_library, target_library, output_library, output_files, extend
                     final_df = parser.parse_gff_and_blast()
                     # A part-store library carries its own CDS map; otherwise it
                     # comes from the FeatureExtractor built over the library.
+                    # Both answer get(), the store's by one indexed query per
+                    # distinct id -- `cd in m` followed by `m[cd]` asked twice.
                     cds_id_map = getattr(feature_library, 'cds_id_map', None)
                     if cds_id_map is None:
                         cds_id_map = feature_extractor.cds_id_map
-                    ids_seqs = [cds_id_map[cd] if cd in cds_id_map else None for cd in final_df['protein_id']]
+                    ids_seqs = [cds_id_map.get(cd) for cd in final_df['protein_id']]
                     final_df["ids_sequence"] = ids_seqs
 
                     prokkaMapper = ProkkaTableFeatureMapper()
