@@ -458,7 +458,11 @@ def curate(feature_library, target_library, output_library, output_files, extend
         # never embedded in the document that gets written -- every SequenceAnnotation
         # then points at a definition URI that is not in the file, which readers such
         # as SBOLCanvas follow to get the part's role and glyph.
-        simple.annotate(inline_matches, rc_matches, target_library, min_feature_length,
+        # annotate()'s fourth parameter is min_target_length, the floor on the
+        # target being annotated -- not min_feature_length, the floor on the
+        # library parts, which the mappers have already applied. Passing the
+        # latter here left -m/--min_target_length with no effect at all.
+        simple.annotate(inline_matches, rc_matches, target_library, min_target_length,
                         in_place=in_place, output_library=output_library, output_matches=False)
 
         if minimal_output:
