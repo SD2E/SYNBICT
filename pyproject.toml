@@ -19,7 +19,6 @@ keywords = ["synthetic biology", "curation", "genomics"]
 # (Do NOT list external tools like minimap2/bwa/blast here.)
 dependencies = [
   "biopython>=1.78",
-  "dnaplotlib>=1.0",
   "sbol2>=1.3",
   # streams the library XML when building the part store (-bi)
   "lxml>=4.0",

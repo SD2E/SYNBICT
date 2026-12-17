@@ -59,7 +59,7 @@ run_dataset() {
               "$PY" "$REPO/features_to_circuits/features_to_circuits.py" -n "$NS" -c "$lib" \
                     -t "$out/${C}_annotated.xml" -o "$out/${C}_circuit.xml" -m "$minlen" -gn
               echo "== FEATURE 2: truth table =="
-              "$PY" "$REPO/features_to_circuits/circuit_to_truth_table.py" \
+              "$PY" "$REPO/circuits_to_truth_tables/circuit_to_truth_table.py" \
                     "$out/${C}_circuit_netlist.json" --yosys "$YOSYS"
           ) > "$out/$C.log" 2>&1 && { ok=$((ok+1)); printf '  %-34s ok\n' "$C"; } \
                                  || { fail=$((fail+1)); printf '  %-34s FAILED (see %s)\n' "$C" "$out/$C.log"; }

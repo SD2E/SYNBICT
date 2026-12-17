@@ -20,6 +20,10 @@ annotated SBOL ──features_to_circuits.py──► circuit SBOL (molecular in
 | `circuit_to_truth_table.py` | netlist JSON | truth table (via Yosys), optionally the Verilog |
 | `netlist_to_graphml.py` | netlist JSON | GraphML for Cytoscape |
 
+`circuit_to_truth_table.py` lives in [circuits_to_truth_tables/](../circuits_to_truth_tables/)
+and `netlist_to_graphml.py` in [circuit_visualization/](../circuit_visualization/); the
+other two are in this directory.
+
 ---
 
 ## Why the gate layer exists
@@ -77,11 +81,11 @@ python features_to_circuits/features_to_circuits.py \
 #    -> 0xEA_circuit.xml  and  0xEA_circuit_netlist.json
 
 # 2. truth table
-python features_to_circuits/circuit_to_truth_table.py 0xEA_circuit_netlist.json \
+python circuits_to_truth_tables/circuit_to_truth_table.py 0xEA_circuit_netlist.json \
     --yosys $(which yosys) [--verilog 0xEA.v]
 
 # 3. graph for Cytoscape
-python features_to_circuits/netlist_to_graphml.py 0xEA_circuit_netlist.json -o 0xEA_gates.graphml
+python circuit_visualization/netlist_to_graphml.py 0xEA_circuit_netlist.json -o 0xEA_gates.graphml
 ```
 
 Run it by **script path, not `python -m`** — the package has no `__main__`.

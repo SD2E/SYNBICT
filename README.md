@@ -139,10 +139,6 @@ To install without conda, run the command below after changing directories to SY
 pip install .
 ```
 
-If you want to visualize circuits, you need to install matplotlib and the fork of dnaplotlib at https://github.com/nroehner/dnaplotlib.
-
-`pip install matplotlib`
-
 ## sequences_to_features
 
 Annotates sequences in SBOL, GenBank, or FASTA target files using a feature library. Supports BWA, Minimap2, and BLASTN (DNA-level) and Prokka (protein-level) annotation methods. FlashText (exact string matching) has been removed: its trie cost ~360 bytes per library base, and the aligners with `-exact` cover exact matching.
@@ -568,7 +564,7 @@ python -m sequences_to_features -n http://examples.org -f $LIB \
 python features_to_circuits/features_to_circuits.py -n http://examples.org \
     -c $LIB -t 0xEA_annotated.xml -o 0xEA_circuit.xml -m 1000 -gn
 
-python features_to_circuits/circuit_to_truth_table.py 0xEA_circuit_netlist.json --yosys $(which yosys)
+python circuits_to_truth_tables/circuit_to_truth_table.py 0xEA_circuit_netlist.json --yosys $(which yosys)
 ```
 
 ```
@@ -617,7 +613,7 @@ OUTPUT gate    : reporter        =  (OR of input promoters)
 ```
 
 ```bash
-python features_to_circuits/circuit_to_truth_table.py 0xEA_circuit_netlist.json \
+python circuits_to_truth_tables/circuit_to_truth_table.py 0xEA_circuit_netlist.json \
     --yosys $(which yosys) --verilog 0xEA.v
 ```
 
@@ -654,11 +650,10 @@ Notes:
 ## netlist\_to\_graphml.py — Cytoscape visualization
 
 Renders the **gate-level** graph — primary inputs → gates → primary outputs — as GraphML for
-Cytoscape. This is the connected logic view; for the molecular view (CDS → protein →
-promoter) use `circuit_visualization.py` below.
+Cytoscape. This is the connected logic view.
 
 ```bash
-python features_to_circuits/netlist_to_graphml.py 0xEA_circuit_netlist.json -o 0xEA_gates.graphml
+python circuit_visualization/netlist_to_graphml.py 0xEA_circuit_netlist.json -o 0xEA_gates.graphml
 ```
 
 In Cytoscape: **File → Import → Network from File…**, then style by the attributes below.
@@ -684,14 +679,3 @@ Argument | Short Arg | Type | Description | Example
 A circuit that reads correctly looks like a tree from the three input nodes down to one
 output node. **A cycle in this view means the netlist has a combinational loop** — the same
 defect that shows up as `x` in the truth table, and the quickest way to see it.
-
-## circuit_visualization.py
-
-### Arguments
- -c file to visualize, which must have at least one ModuleDefinition
-   -h, --help            show this help message and exit
-  -c CIRCUIT_FILE, --circuit_file CIRCUIT_FILE
-  -f [FEATURE_FILES [FEATURE_FILES ...]], --feature_files [FEATURE_FILES [FEATURE_FILES ...]]
-  -l [CURATION_LOG], --curation_log [CURATION_LOG]
-  -m [MIN_FEATURES], --min_features [MIN_FEATURES]
-  -v, --validate
