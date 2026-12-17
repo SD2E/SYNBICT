@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "SYNBICT"
-version = "2.0"
+version = "2.0.0"
 description = "Synthetic Biology Curation Tools (SYNBICT)"
 readme = "README.md"                     
 requires-python = ">=3.11"                 
@@ -36,7 +36,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/SD2E/SYNBICT"
 Repository = "https://github.com/SD2E/SYNBICT"
-Download = "https://github.com/SD2E/SYNBICT/archive/refs/tags/v2.0.tar.gz" # change to 2.0 URL
+Download = "https://github.com/SD2E/SYNBICT/archive/refs/tags/v2.0.0.tar.gz"
 
 [tool.setuptools]
 # default package discovery works; keep this section if you want to customize
