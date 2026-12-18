@@ -9,14 +9,14 @@ This project depends on Python 3.
 
 ### Quick install
 
-**Minimum install** (covers `-bwa`, `-minimap2`, and `-blastn` modes):
+**Minimum install** (covers the `-bwa`, `-minimap2`, `-blastn` and `-flashtext` modes, and the logic-gate scripts):
 
 ```bash
 # 1. Clone the repo
 git clone https://github.com/SD2E/SYNBICT.git
 cd SYNBICT
 
-# 2. Create the conda env (Python 3.11 + minimap2, bwa, blast, emboss, and Python deps)
+# 2. Create the conda env (Python 3.11 + minimap2, bwa, blast, emboss, yosys, and Python deps)
 conda env create -f environment.yml
 conda activate synbict_conda
 
@@ -24,7 +24,7 @@ conda activate synbict_conda
 pip install -e .
 ```
 
-**Add Prokka** (only if you need `-prokka` protein annotation). SYNBICT expects Prokka 1.14.6 extracted at `./prokka-1.14.6/` (hardcoded in [sequences_to_features/ProkkaAligner.py:8](sequences_to_features/ProkkaAligner.py#L8)). From the SYNBICT root with `synbict_conda` active:
+**Add Prokka** (only if you need `-prokka` protein annotation). SYNBICT runs the `prokka` it finds on `PATH`, and otherwise falls back to `./prokka-1.14.6/bin/prokka` (see [sequences_to_features/ProkkaAligner.py:8](sequences_to_features/ProkkaAligner.py#L8)); it was tested with Prokka 1.14.6. From the SYNBICT root with `synbict_conda` active:
 
 ```bash
 # 4. Download and extract the Prokka 1.14.6 release tarball
@@ -58,7 +58,7 @@ The sections below explain each step in more detail.
 
 ### Create the conda environment (recommended)
 
-The repo ships with [`environment.yml`](environment.yml), which provisions Python and the external tools SYNBICT shells out to (`minimap2`, `bwa`, `blast`, `emboss`) along with required Python packages. From the SYNBICT root:
+The repo ships with [`environment.yml`](environment.yml), which provisions Python and the external tools SYNBICT shells out to (`minimap2`, `bwa`, `blast`, `emboss`, `yosys`) along with required Python packages. From the SYNBICT root:
 
 ```bash
 conda env create -f environment.yml
@@ -83,13 +83,13 @@ To verify your active env matches the spec file:
 conda compare environment.yml
 ```
 
-Prokka is optional and not included in `environment.yml`. If you need protein-level annotation (`-prokka` mode), follow the steps in the next section.
+Prokka is optional and not included in `environment.yml` (only some of its dependencies are). If you need protein-level annotation (`-prokka` mode), follow the steps in the next section.
 
 ### Install Prokka (optional, for `-prokka` mode)
 
 Prokka enables protein-level annotation. Skip this section if you don't need `-prokka`. The steps below assume the `synbict_conda` env is active and you are in the SYNBICT root directory.
 
-SYNBICT expects Prokka **1.14.6** specifically — [sequences_to_features/ProkkaAligner.py:8](sequences_to_features/ProkkaAligner.py#L8) hardcodes `PROKKA_BIN = "./prokka-1.14.6/bin/prokka"`. Use the release tarball, not `git clone` (which would produce a `prokka/` directory the code can't find).
+SYNBICT was tested with Prokka **1.14.6**. It runs the `prokka` found on `PATH`; if there is none, it falls back to `./prokka-1.14.6/bin/prokka` relative to the directory you run it from ([sequences_to_features/ProkkaAligner.py:8](sequences_to_features/ProkkaAligner.py#L8)). Use the release tarball, not `git clone`, so that the directory is named `prokka-1.14.6/` and the fallback also works.
 
 **1. Download and extract the Prokka 1.14.6 release tarball**
 
@@ -133,7 +133,7 @@ Prokka now works with `-prokka` mode in `sequences_to_features.py`. See the [Pro
 
 ### Manual installation (alternative)
 
-To install without conda, run the command below after changing directories to SYNBICT. Note that you may need to clone pySBOL2 from GitHub (https://github.com/SynBioDex/pySBOL2) and install it manually since SYNBICT requires pySBOL2 version 1.3 and at time of writing there is no public release available for this version yet.
+To install without conda, run the command below after changing directories to SYNBICT. It installs SYNBICT and its Python dependencies (pySBOL2, Biopython, FlashText, lxml, pysam) from PyPI. The external tools are not installed this way: put `bwa`, `minimap2`, `blastn` (BLAST+), and `yosys` on your `PATH` yourself for the modes that need them.
 
 ```bash
 pip install .
@@ -155,6 +155,8 @@ Only needed for the corresponding alignment method:
 | `minimap2` | `-minimap2` mode |
 | `blastn` | `-blastn` mode |
 | `prokka` | `-prokka` mode |
+
+`-flashtext` needs no external tool. `-bi` builds the BWA, Minimap2 and BLAST indexes in one go, so it needs all three of those tools.
 
 ---
 
@@ -242,6 +244,19 @@ python -m sequences_to_features \
     -blastn -np -o 11508_out.xml
 ```
 
+##### FlashText — exact match, as in SYNBICT 1
+
+```bash
+python -m sequences_to_features \
+    -n http://mynamespace.org \
+    -f example/jet_libs/CIDAR_MoClo_*.xml \
+    -t 11508_addgene_out.xml \
+    -flashtext -np -o 11508_out_flashtext.xml
+```
+
+FlashText reports only exact matches that do not overlap, so it finds a subset of
+what the aligners find with `-exact`.
+
 ##### Part store — annotate without loading the library
 
 With `-f`, every run parses the whole library into pySBOL2 objects, which take
@@ -289,21 +304,31 @@ python -m sequences_to_features \
     -blastn -cir -np -o 11508_out.xml
 ```
 
-##### Short-feature matching (9-13 bp) — on by default
+##### Short-feature matching (9-13 bp)
 
 Seed-based aligners cannot report matches shorter than ~14 bp against a
 plasmid-length query. For every alignment method (BWA, Minimap2, BLASTN),
 SYNBICT complements alignment with an exhaustive exact substring search (forward
-and reverse complement) over library features of 9-13 bp, merged into the same
-annotation pass so the two methods jointly cover the full part-length range. This
-runs automatically; pass `-nsf` / `--no_short_feature_matching` to turn it off.
+and reverse complement) over library features shorter than 14 bp, merged into the
+same annotation pass so the two methods jointly cover the full part-length range.
+
+The pass covers features from the minimum feature length (`-M`) up to 13 bp, so it
+only runs when `-M` is 13 or less. With the default `-M 40` no feature that short
+is in play and the pass does nothing; lower `-M` to use it. When it would run,
+pass `-nsf` / `--no_short_feature_matching` to turn it off.
 
 ```bash
 python -m sequences_to_features \
     -n http://mynamespace.org \
     -f example/jet_libs/CIDAR_MoClo_*.xml \
     -t 11508_addgene_out.xml \
-    -blastn -nsf -np -o 11508_out.xml     # short-feature pass disabled
+    -blastn -M 9 -np -o 11508_out.xml          # parts of 9 bp and longer, short-feature pass on
+
+python -m sequences_to_features \
+    -n http://mynamespace.org \
+    -f example/jet_libs/CIDAR_MoClo_*.xml \
+    -t 11508_addgene_out.xml \
+    -blastn -M 9 -nsf -np -o 11508_out.xml     # short-feature pass disabled
 ```
 
 ##### Non-maximum suppression (NMS) — collapse overlaps to one part per locus
@@ -538,12 +563,18 @@ Argument | Short Arg | Type | Description | Example
 `--extension_suffix` | `-xs` | `String` | **Optional**. Suffix for postfixing extended sub-circuit files. If not provided, then the original sub-circuit files will be overwritten. | circuit
 `--extension_threshold` | `-x` | `Float` | **Optional**. Maximum fraction mismatch between sequences permitted to extend the sub-circuit library. New sub-circuits are derived from DNA features in the sub-circuit files that are not part of an existing sub-circuit but are similar to a DNA feature that is part of such a sub-circuit. | 0.05
 
--i circuit name (required)
--c parts collection (required)
+### Example
 
--n http://foo.bar -i bob
--t ~/tmp/cpc/Cello_Parts_collection/Strain_3_MG1655_Genomic_IcaR_Gate_annotated.xml
--c ~/tmp/cpc/Cello_Parts_collection/Cello_Parts_collection.xml
+```bash
+python features_to_circuits/features_to_circuits.py \
+    -n http://mynamespace.org \
+    -c test_bundle/cello/library/cello_library.xml \
+    -t 0xEA_annotated.xml \
+    -o 0xEA_circuit.xml -m 1000
+```
+
+`0xEA_annotated.xml` is an annotated target written by `sequences_to_features`; the
+next section shows the full run, including how to produce it.
 
 ## Logic-gate layer: gate netlist & truth table
 
@@ -564,6 +595,9 @@ this runs as-is from the SYNBICT root:
 
 ```bash
 LIB=test_bundle/cello/library/cello_library.xml
+
+# build the index and part store for the Cello library (overwrites test.* in this directory)
+python -m sequences_to_features -n http://examples.org -f $LIB -bi
 
 # annotate -> circuit + gate netlist -> truth table
 python -m sequences_to_features -n http://examples.org -f $LIB \
@@ -594,9 +628,10 @@ Yosys (requires `yosys` on `PATH`).
 Two things that will silently ruin the result:
 
 * **Terminators must be annotated** — transcriptional units are split at terminators only.
-  Run BLAST with `-task blastn` (the default megablast misses short terminators such as the
-  47 bp `L3S3P11`); otherwise units merge and the netlist develops combinational loops
-  whose truth table is undefined (`x`).
+  If a terminator is missed, units merge and the netlist develops combinational loops whose
+  truth table is undefined (`x`). SYNBICT's `-blastn` already runs BLAST with `-task blastn`
+  for this reason (the default megablast misses short terminators such as the 47 bp
+  `L3S3P11`); keep `-M` at or below the length of the shortest terminator in your library.
 * **Leave NMS off** — it is off by default, so just do not pass `-nms`. NMS drops any hit
   nested inside a higher-scoring one, and the Cello library's 21 `engineered_region` parts
   are whole cassettes (`S3_SrpR` = RBS + ribozyme + CDS + terminator), so NMS keeps the
@@ -605,7 +640,7 @@ Two things that will silently ruin the result:
 
 Full documentation — gate model, netlist format, assumptions, troubleshooting:
 [features_to_circuits/README.md](features_to_circuits/README.md).
-Ready-to-run tests over 6 published Cello circuits: [test_bundle/TESTING.md](test_bundle/TESTING.md).
+Ready-to-run tests (a quick run over 6 published Cello circuits, or all 66 Cello circuits and 70 MD5 plasmids): [test_bundle/TESTING.md](test_bundle/TESTING.md).
 
 ## circuit\_to\_truth\_table.py
 
@@ -629,9 +664,15 @@ python circuits_to_truth_tables/circuit_to_truth_table.py 0xEA_circuit_netlist.j
 ```
 pBAD pTac pTet  |  YFP
 ----------------------
-0 0 0  |  0
+0 0 0  |  1
 1 0 0  |  1
-...
+0 1 0  |  1
+1 1 0  |  0
+0 0 1  |  1
+1 0 1  |  1
+0 1 1  |  0
+1 1 1  |  0
+
 output bitstring: 0x37 (00110111)
 ```
 
@@ -650,11 +691,11 @@ Notes:
 * An `x` in the table means Yosys could not resolve that value. This is almost always a
   **combinational loop** from a mis-segmented netlist (an unannotated terminator merged two
   transcriptional units), not a Yosys problem — check the annotation first.
-* `output bitstring` is in the tool's own input order. To compare against a published Cello
-  circuit *name*, the sensor inputs have to be mapped to the paper's convention (all inputs
-  active-low, bit index `j = 4*(1-pBAD) + 2*(1-pTet) + 1*(1-pTac)`);
-  [test_bundle/check_results.py](test_bundle/check_results.py) does this and reproduces the
-  published name for 43 of the 44 hex circuits.
+* `output bitstring` is in the tool's own input order, so it is not the published Cello
+  circuit *name*: `0xEA` above prints `0x37`. To check a circuit against the publication,
+  compare the table itself. [test_bundle/check_results.py](test_bundle/check_results.py)
+  does this row by row against Cello's own truth tables, matching rows by the state of each
+  input promoter; see [test_bundle/TESTING.md](test_bundle/TESTING.md).
 
 ## netlist\_to\_graphml.py — Cytoscape visualization
 
@@ -688,3 +729,16 @@ Argument | Short Arg | Type | Description | Example
 A circuit that reads correctly looks like a tree from the three input nodes down to one
 output node. **A cycle in this view means the netlist has a combinational loop** — the same
 defect that shows up as `x` in the truth table, and the quickest way to see it.
+
+## Tests
+
+The unit tests cover annotation, annotation pruning and the FlashText matcher. The annotation
+tests need `bwa`, `minimap2` and `blastn` on `PATH` and are skipped without them; none needs
+Prokka or Yosys. From the SYNBICT root:
+
+```bash
+python -m unittest discover -s test
+```
+
+The end-to-end circuit tests (annotation → gate netlist → truth table, needs Yosys) are in
+[test_bundle/](test_bundle/); see [test_bundle/TESTING.md](test_bundle/TESTING.md).
