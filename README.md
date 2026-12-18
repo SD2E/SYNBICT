@@ -7,60 +7,16 @@ Synthetic Biology Curation Tools
 
 This project depends on Python 3.
 
-### Quick install
+### Create the conda environment (recommended)
 
-**Minimum install** (covers the `-bwa`, `-minimap2`, `-blastn` and `-flashtext` modes, and the logic-gate scripts):
+The repo ships with [`environment.yml`](environment.yml), which provisions Python and the external tools SYNBICT shells out to (`minimap2`, `bwa`, `blast`, `emboss`, `yosys`) along with required Python packages. This covers the `-bwa`, `-minimap2`, `-blastn` and `-flashtext` modes and the logic-gate scripts.
+
+Clone the repo, then create and activate the env from the SYNBICT root:
 
 ```bash
-# 1. Clone the repo
 git clone https://github.com/SD2E/SYNBICT.git
 cd SYNBICT
 
-# 2. Create the conda env (Python 3.11 + minimap2, bwa, blast, emboss, yosys, and Python deps)
-conda env create -f environment.yml
-conda activate synbict_conda
-
-# 3. Install SYNBICT in editable mode
-pip install -e .
-```
-
-**Add Prokka** (only if you need `-prokka` protein annotation). SYNBICT runs the `prokka` it finds on `PATH`, and otherwise falls back to `./prokka-1.14.6/bin/prokka` (see [sequences_to_features/ProkkaAligner.py:8](sequences_to_features/ProkkaAligner.py#L8)); it was tested with Prokka 1.14.6. From the SYNBICT root with `synbict_conda` active:
-
-```bash
-# 4. Download and extract the Prokka 1.14.6 release tarball
-wget https://github.com/tseemann/prokka/archive/refs/tags/v1.14.6.tar.gz
-tar -xzf v1.14.6.tar.gz   # creates ./prokka-1.14.6/
-
-# 5. Put Prokka on PATH (persists to ~/.bashrc)
-export PROKKA_HOME="$PWD/prokka-1.14.6"
-export PATH="$PATH:$PROKKA_HOME/bin"
-echo "export PROKKA_HOME=\"$PWD/prokka-1.14.6\"" >> ~/.bashrc
-echo 'export PATH="$PATH:$PROKKA_HOME/bin"' >> ~/.bashrc
-source ~/.bashrc
-
-# 6. Install Prokka's runtime deps into synbict_conda
-conda install -c conda-forge -c bioconda \
-    openjdk perl-bioperl perl-datetime perl-xml-simple perl-digest-md5 "gsl=2.5.*"
-
-# 7. Build the Prokka BLAST database
-prokka --setupdb
-```
-
-**Verify**
-
-```bash
-conda compare environment.yml          # active env matches the spec file
-python -m sequences_to_features --help
-prokka --version                       # only if you installed Prokka
-```
-
-The sections below explain each step in more detail.
-
-### Create the conda environment (recommended)
-
-The repo ships with [`environment.yml`](environment.yml), which provisions Python and the external tools SYNBICT shells out to (`minimap2`, `bwa`, `blast`, `emboss`, `yosys`) along with required Python packages. From the SYNBICT root:
-
-```bash
 conda env create -f environment.yml
 conda activate synbict_conda
 ```
@@ -69,6 +25,12 @@ After activating the env, install SYNBICT itself in editable mode:
 
 ```bash
 pip install -e .
+```
+
+Check that it runs:
+
+```bash
+python -m sequences_to_features --help
 ```
 
 To update the env later after editing `environment.yml`:
@@ -127,6 +89,12 @@ The versions confirmed working in `synbict_conda` are `gsl=2.5`, `perl-bioperl=1
 
 ```bash
 prokka --setupdb
+```
+
+Check that it runs:
+
+```bash
+prokka --version
 ```
 
 Prokka now works with `-prokka` mode in `sequences_to_features.py`. See the [Protein Annotation (Prokka)](#protein-annotation-prokka) section below for usage.
