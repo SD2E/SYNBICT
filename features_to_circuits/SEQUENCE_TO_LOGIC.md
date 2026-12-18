@@ -114,7 +114,7 @@ conda activate synbict_conda
 python features_to_circuits/features_to_circuits.py -n http://examples.org \
     -c example/Eco1C1G1T1_collection.xml -t OXEA_annotated.xml -o oxea_circuit.xml -gn
 
-# netlist -> truth table (Yosys lives in the base env)
+# netlist -> truth table
 python circuits_to_truth_tables/circuit_to_truth_table.py oxea_circuit_netlist.json \
-    --yosys /home/sophia/miniconda3/bin/yosys
+    --yosys $(which yosys)
 ```

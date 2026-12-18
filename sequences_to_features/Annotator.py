@@ -418,7 +418,6 @@ class SAMFeatureMapper:
                 if exact_match:
                     # Check for exact match AS = len(ref)
                     if is_bowtie2:
-                        print("yes bowtie2")
                         if not (aln.get_tag("XO") == 0 and aln.get_tag("XM") == 0 and aln.cigartuples[1][1] == length):
                             continue
                     else:

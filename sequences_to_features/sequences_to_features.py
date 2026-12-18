@@ -72,7 +72,6 @@ def is_sbol_not_found(exc):
         or exc.error_code() == sbol2.SBOLErrorCode.NOT_FOUND_ERROR)
 
 def load_sbol(sbol_file):
-    print("SYNBICT2 load sbol")
     logger = logging.getLogger('synbict2')
 
     logger.info('Loading %s', sbol_file)
@@ -478,7 +477,8 @@ def curate(feature_library, target_library, output_library, output_files, extend
         # latter here left -m/--min_target_length with no effect at all.
         annotated_identities = simple.annotate(
             inline_matches, rc_matches, target_library, min_target_length,
-            in_place=in_place, output_library=output_library, output_matches=False)
+            in_place=in_place, output_library=output_library, output_matches=False,
+            complete_matches=complete_matches)
 
         # Which target documents came out annotated. This used to ask
         # target_library.get_non_updated_indices(), but nothing marks the target
@@ -625,11 +625,19 @@ def main(args=None):
 
     args = parser.parse_args(args)
 
+    has_method = (args.bwa_mapping or args.minimap2_mapping or args.blastn_mapping
+                  or args.prokka_mapping or args.flashtext_mapping)
+    # Without a matching method curate() has nothing to annotate with: it used
+    # to write the targets back unchanged and warn that no construct was long
+    # enough. -bi only builds the indexes and -na skips annotation.
+    if not (has_method or args.build_index or args.no_annotation):
+        parser.error('choose a matching method: -bwa, -minimap2, -blastn, -flashtext or -prokka '
+                     '(or -na to skip annotation, -bi to build the indexes)')
+
     if args.part_store:
         if args.extend_features or args.build_index:
             parser.error('-ps/--part_store cannot be combined with -e or -bi')
-        if not (args.bwa_mapping or args.minimap2_mapping or args.blastn_mapping or args.prokka_mapping
-                or args.flashtext_mapping):
+        if not has_method:
             parser.error('-ps/--part_store needs an aligner: -bwa, -minimap2, -blastn, -flashtext or -prokka')
 
     logger = logging.getLogger('synbict')
