@@ -12,6 +12,8 @@ from sequences_to_features.sequences_to_features import build_indexes, PART_STOR
 from sequences_to_features.PartStore import PartStore, StoreFeatureLibrary
 from sequences_to_features.BlastAligner import BlastAligner
 from sequences_to_features.Annotator import TableFeatureMapper
+from sequences_to_features.FlashTextMatcher import FlashTextMatcher
+from sequences_to_features.sbol_utils import sbol_sequence
 from sequences_to_features.FeatureAnnotatorBase import FeatureAnnotatorSimple
 from features_to_circuits import CircuitLibrary
 from features_to_circuits import CircuitBuilder
@@ -122,6 +124,34 @@ class CurationTests(unittest.TestCase):
                     "Annotated document should contain the target plus the definitions of pBAD and L3S3P11.")
                 self.assertEqual(len(target_doc.sequences), 3,
                     "Annotated document should contain the target's Sequence plus those of pBAD and L3S3P11.")
+
+    # FlashText reads the library FASTA build_indexes() wrote and feeds the same
+    # annotator. Neither part in this device overlaps another, so it finds what
+    # BLASTN finds.
+    def test_annotation_with_flashtext(self):
+        for name, feature_library in self.feature_libraries():
+            with self.subTest(library=name):
+                target_doc = load_sbol(SIMPLE_DEVICE)
+                target_library = FeatureLibrary([target_doc], True)
+                target = target_doc.componentDefinitions[0]
+
+                matcher = FlashTextMatcher('test.fasta', MIN_FEATURE_LENGTH)
+                inline_matches, rc_matches = matcher.extract_matches(sbol_sequence(target_doc))
+                annotator = FeatureAnnotatorSimple(feature_library, inline_matches, rc_matches)
+                annotated_identities = annotator.annotate(inline_matches, rc_matches,
+                                                          target_library, 800)
+
+                self.assertEqual(annotated_identities, [target.identity])
+
+                found = {}
+                for anno in target.sequenceAnnotations:
+                    if anno.component:
+                        definition = target.components.get(anno.component).definition
+                        location = anno.locations[0]
+                        found[definition] = (location.start, location.end)
+
+                self.assertEqual(found, {CELLO + 'pBAD/1': (1, 331),
+                                         CELLO + 'L3S3P11/1': (1418, 1464)})
 
     # With in_place the library definitions are not copied into the document.
     def test_annotation_in_place(self):

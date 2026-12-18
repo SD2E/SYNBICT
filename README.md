@@ -141,7 +141,7 @@ pip install .
 
 ## sequences_to_features
 
-Annotates sequences in SBOL, GenBank, or FASTA target files using a feature library. Supports BWA, Minimap2, and BLASTN (DNA-level) and Prokka (protein-level) annotation methods. FlashText (exact string matching) has been removed: its trie cost ~360 bytes per library base, and the aligners with `-exact` cover exact matching.
+Annotates sequences in SBOL, GenBank, or FASTA target files using a feature library. Supports BWA, Minimap2, and BLASTN (DNA-level) and Prokka (protein-level) annotation methods. FlashText, the exact string matcher of SYNBICT 1, is available as `-flashtext` for comparison: it reads the same library sequences and part store as the aligners, but its trie is rebuilt in every run and costs ~360 bytes of memory per library base, and it cannot report overlapping or nested parts. The aligners with `-exact` cover exact matching without either limit.
 
 ---
 
@@ -267,7 +267,7 @@ with the former FlashText path. The saving grows with the library: on a
 
 * Use the store with the index built in the same `-bi` run; both describe the
   same parts.
-* `-ps` needs an aligner (`-bwa`, `-minimap2`, `-blastn` or `-prokka`) and
+* `-ps` needs an aligner (`-bwa`, `-minimap2`, `-blastn`, `-flashtext` or `-prokka`) and
   cannot be combined with `-e` (extending the library needs it loaded) or `-bi`.
 * The store is one read-only SQLite file that can be cached and shared between
   processes or threads; use one `StoreFeatureLibrary` per annotation run.
@@ -439,6 +439,7 @@ Argument | Short Arg | Type | Description | Example
 `--bwa_mapping` | `-bwa` | `Boolean` | **Required (one of)**. Use BWA MEM for DNA alignment. Requires a pre-built BWA index. | `-bwa`
 `--minimap2_mapping` | `-minimap2` | `Boolean` | **Required (one of)**. Use Minimap2 for DNA alignment. Requires a pre-built index. | `-minimap2`
 `--blastn_mapping` | `-blastn` | `Boolean` | **Required (one of)**. Use BLASTN for DNA alignment. Requires a pre-built BLAST index. | `-blastn`
+`--flashtext_mapping` | `-flashtext` | `Boolean` | **Required (one of)**. Match with a FlashText keyword trie, the matcher of SYNBICT 1. Exact matches only, and matches never overlap, so a part nested inside a longer part is not reported. Needs no external tool or index: the trie is built from the `test.fasta` that `-bi` writes, in every run, and takes a few hundred bytes of memory per library base. | `-flashtext`
 `--exact_mapping` | `-exact` | `Boolean` | **Optional**. Require exact (100% identity) matches when using BWA, Minimap2, or BLASTN. Default is similar matching. | `-exact`
 `--build_index` | `-bi` | `Boolean` | **Optional**. Build the alignment indexes, the library FASTA files and the part store (`test.parts.sqlite`) from the feature files, then exit without annotating. | `-bi`
 `--part_store` | `-ps` | `String` | **Optional**. Annotate against a part store written by `-bi` instead of loading the feature files; only the SBOL of the hit parts is read. Needs an aligner; not with `-e` or `-bi`. | `-ps test.parts.sqlite`
@@ -485,7 +486,7 @@ definition = library.get_definition(feature.identity)   # pySBOL2 ComponentDefin
 print(definition.displayId, len(feature.nucleotides))
 ```
 
-`FeatureAnnotater` (the FlashText annotator) has been removed.
+`FeatureAnnotater` (the SYNBICT 1 annotator, which held the whole library in memory) has been removed. FlashText matching is `FlashTextMatcher`, which gives its matches to `FeatureAnnotatorSimple` like the aligners' mappers do.
 
 ---
 

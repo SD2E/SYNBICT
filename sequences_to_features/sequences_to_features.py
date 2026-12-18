@@ -25,6 +25,7 @@ from .ProkkaParser import ProkkaParser
 from .Annotator import ProkkaTableFeatureMapper
 from .sbol_utils import sbol_sequence
 from .ShortFeatureMatcher import ShortFeatureMatcher
+from .FlashTextMatcher import get_matcher as get_flashtext_matcher
 from .PartStore import PartStore, StoreFeatureLibrary
 
 # Written by -bi next to the 'test' alignment index; read with -ps.
@@ -280,7 +281,8 @@ def curate(feature_library, target_library, output_library, output_files, extend
            complete_matches=False, strip_prefixes=[], bwa_mapping=False, minimap2_mapping=False,
            blastn_mapping=False, prokka_mapping=False, prokka_mode='exact', exact_match=False, build_index=False, feature_extender=None,
            feature_extractor=None,
-           circular=False, short_feature_matching=True, nms=False, pid_threshold=95.0):
+           circular=False, short_feature_matching=True, nms=False, pid_threshold=95.0,
+           flashtext_mapping=False):
     
     feature_curator = FeatureCurator(target_library, output_library)
 
@@ -381,6 +383,18 @@ def curate(feature_library, target_library, output_library, output_files, extend
                 inline_matches, rc_matches = mapper.extract_matches(exact_match=exact_match, min_feature_length=aligner_min_length,
                                                                      pid_threshold=pid_threshold, apply_nms=nms,
                                                                      target_length=nms_target_length)
+
+            elif(flashtext_mapping):
+                # No aligner and no index: the trie is built from the library
+                # FASTA -bi wrote, the same file the three aligners index.
+                # FlashText only matches exactly, so -exact and -pid do not
+                # apply, and its matches cannot overlap, so neither does -nms.
+                library_fasta = index_prefix + '.fasta'
+                if not os.path.exists(library_fasta):
+                    raise FileNotFoundError(f'{library_fasta} not found; build it with -bi')
+                matcher = get_flashtext_matcher(library_fasta, aligner_min_length)
+                inline_matches, rc_matches = matcher.extract_matches(
+                    query_seq if query_seq is not None else target_seq)
 
             if prokka_mapping:
                 # The protein FASTA -bi wrote alongside the DNA index: its
@@ -584,6 +598,10 @@ def main(args=None):
     parser.add_argument('-bwa', '--bwa_mapping', action='store_true')
     parser.add_argument('-minimap2', '--minimap2_mapping', action='store_true')
     parser.add_argument('-blastn', '--blastn_mapping', action='store_true')
+    parser.add_argument('-flashtext', '--flashtext_mapping', action='store_true',
+                        help='Match with a FlashText keyword trie built from the library FASTA that -bi '
+                             'wrote. Exact matches only, and matches never overlap, so a part nested '
+                             'inside a longer part is not reported.')
     parser.add_argument('-prokka', '--prokka_mapping', action='store_true')
     parser.add_argument('-prokka_mode', '--prokka_mode', default='exact', choices=['exact', 'similar', 'all'])
     parser.add_argument('-exact', '--exact_mapping', action='store_true')
@@ -610,8 +628,9 @@ def main(args=None):
     if args.part_store:
         if args.extend_features or args.build_index:
             parser.error('-ps/--part_store cannot be combined with -e or -bi')
-        if not (args.bwa_mapping or args.minimap2_mapping or args.blastn_mapping or args.prokka_mapping):
-            parser.error('-ps/--part_store needs an aligner: -bwa, -minimap2, -blastn or -prokka')
+        if not (args.bwa_mapping or args.minimap2_mapping or args.blastn_mapping or args.prokka_mapping
+                or args.flashtext_mapping):
+            parser.error('-ps/--part_store needs an aligner: -bwa, -minimap2, -blastn, -flashtext or -prokka')
 
     logger = logging.getLogger('synbict')
     logger.setLevel(logging.DEBUG)
@@ -799,7 +818,7 @@ def main(args=None):
                 float(args.extension_threshold), args.extension_suffix, args.in_place, args.minimal_output,
                 args.no_pruning, args.deletion_roles, int(args.cover_offset), args.delete_flat, args.auto_swap,
                 args.non_interactive, logger, args.complete_matches, args.strip_prefixes,
-                args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
+                args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold, flashtext_mapping=args.flashtext_mapping)
         else:
             for i in range(0, len(target_files)):
                 target_doc = load_target_file(target_files[i])
@@ -819,7 +838,7 @@ def main(args=None):
                         float(args.extension_threshold), args.extension_suffix, args.in_place, args.minimal_output,
                         args.no_pruning, args.deletion_roles, int(args.cover_offset), args.delete_flat, args.auto_swap,
                         args.non_interactive, logger, args.complete_matches, args.strip_prefixes,
-                        args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
+                        args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold, flashtext_mapping=args.flashtext_mapping)
 
             if synbiohub:
                 for target_URL in args.target_URLs:
@@ -852,7 +871,7 @@ def main(args=None):
                             float(args.extension_threshold), args.extension_suffix, args.in_place, args.minimal_output,
                             args.no_pruning, args.deletion_roles, int(args.cover_offset), args.delete_flat, args.auto_swap,
                             args.non_interactive, logger, args.complete_matches, args.strip_prefixes,
-                            args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold)
+                            args.bwa_mapping, args.minimap2_mapping, args.blastn_mapping, args.prokka_mapping, args.prokka_mode, args.exact_mapping, args.build_index, feature_extender, feature_extractor, circular=args.circular, short_feature_matching=not args.no_short_feature_matching, nms=args.nms, pid_threshold=args.pid_threshold, flashtext_mapping=args.flashtext_mapping)
 
         logger.info('Finished curating')
 
