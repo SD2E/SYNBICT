@@ -421,7 +421,12 @@ class SAMFeatureMapper:
                         if not (aln.get_tag("XO") == 0 and aln.get_tag("XM") == 0 and aln.cigartuples[1][1] == length):
                             continue
                     else:
-                        if not (aln.has_tag("NM") and aln.get_tag("NM") == 0 and aln.cigartuples[1][1] == length):
+                        # The aligned block is the M/=/X ops, not cigartuples[1]: BWA and
+                        # minimap2 often emit clips (e.g. 18M4200H), so index 1 is the clip.
+                        block = sum(ln for op, ln in (aln.cigartuples or []) if op in (0, 7, 8))
+                        gaps = sum(ln for op, ln in (aln.cigartuples or []) if op in (1, 2))
+                        if not (aln.has_tag("NM") and aln.get_tag("NM") == 0
+                                and gaps == 0 and block == length):
                             continue
                 else:
                     # if identity >= threshold 
