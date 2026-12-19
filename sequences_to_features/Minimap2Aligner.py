@@ -32,7 +32,7 @@ class Minimap2Aligner(Aligner):
                 # secondary alignments (-N 200, -p 0.01) and index on the fly with a
                 # short seed (-k 9 -w 3, from the fasta so -k/-w take effect) so
                 # short and near-match variant parts are reported. The downstream
-                # >=90% + NMS filter (not a full-length exact check) keeps the good
+                # >=95% (-pid, default 95) + NMS filter (not a full-length exact check) keeps the good
                 # ones. Using the default .mmi here would drop short/variant parts.
                 subprocess.run(
                     ['minimap2', '-ax', 'map-ont', '-N', '200', '-p', '0.01',
