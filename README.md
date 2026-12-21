@@ -15,6 +15,26 @@ circuit those parts form, and computes the circuit's truth table.
 
 Every command-line argument is listed in [docs/arguments.md](docs/arguments.md).
 
+## SYNBICT 2 compared with SYNBICT 1
+
+SYNBICT 2 replaces the in-memory library and FlashText matcher of SYNBICT 1 with an on-disk
+part store and sequence aligners. Measured on 1,166 Addgene plasmids and a 4,889-part
+library, it is:
+
+- **More accurate.** It misses none of the 3,941 exactly matching parts in the benchmark,
+  where SYNBICT 1 misses 104. It also finds similar parts, not only identical ones, which
+  raises the sequence covered by annotations from 9.7 % to 28.1 % per plasmid (65.5 % with
+  Prokka).
+- **Faster.** Annotating one plasmid takes 0.13 s instead of 14.6 s (110× faster), and
+  opening the library takes 2 ms per process instead of 28.6 s.
+- **Lighter on memory.** One annotation run peaks at 88–151 MB instead of 1,507 MB
+  (10–17× less), and the memory no longer grows with the size of the library.
+
+![Annotation quality, speed and memory for SYNBICT 1 and SYNBICT 2](docs/images/figure_2_combined.png)
+
+The pipeline diagram, the full tables and how each number was measured are in
+[docs/benchmarks.md](docs/benchmarks.md).
+
 ## Installation
 
 ```bash
