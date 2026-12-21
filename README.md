@@ -46,7 +46,8 @@ python -m sequences_to_features \
     -bi
 ```
 
-**2. Annotate a target** against the part store, without loading the library.
+**2. Annotate a target** against the part store. Pass the store with `-ps`; this is the
+recommended way to annotate.
 
 ```bash
 python -m sequences_to_features \
@@ -55,6 +56,19 @@ python -m sequences_to_features \
     -t 11508_addgene_out.xml \
     -blastn -np -o 11508_out.xml
 ```
+
+The part store is not used by default: it is used only when you pass `-ps`. The other way
+to name the library is `-f` with the library files, as in step 1:
+
+| | `-ps test.parts.sqlite` (recommended) | `-f library.xml ...` |
+|---|---|---|
+| Library | not loaded; only the parts that match are read from the store | parsed into memory in every run |
+| Memory | small, and does not grow with the library | roughly 18× the size of the library XML |
+| Needs | the store and indexes from `-bi` | the indexes from `-bi`, and the same library files |
+| Output | the same annotations | the same annotations |
+
+Use `-f` when you extend the library with `-e`, which needs it loaded. Either way the
+store and the indexes must come from the same `-bi` run.
 
 Choose one matching method:
 
@@ -79,7 +93,7 @@ LIB=test_bundle/cello/library/cello_library.xml
 
 python -m sequences_to_features -n http://examples.org -f $LIB -bi
 
-python -m sequences_to_features -n http://examples.org -f $LIB \
+python -m sequences_to_features -n http://examples.org -ps test.parts.sqlite \
     -t test_bundle/cello/sequences/0xEA.fasta -o 0xEA_annotated.xml \
     -blastn -m 1000 -M 40 -np -ni
 
