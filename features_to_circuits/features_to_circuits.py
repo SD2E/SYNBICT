@@ -1,14 +1,20 @@
 import logging
 import argparse
 import os
+import re
 import sys
 
 from Bio.Seq import Seq
 from Bio import Align
 import sbol2
-from flashtext import KeywordProcessor
 from sequences_to_features import Feature
 from sequences_to_features import FeatureLibrary
+try:
+    # when run as a script from inside the package directory
+    from gate_assembler import GateAssembler, write_netlist, summarize
+except ImportError:
+    # when imported as a package module
+    from features_to_circuits.gate_assembler import GateAssembler, write_netlist, summarize
 
 def load_sbol(sbol_file):
     logger = logging.getLogger('synbict')
@@ -29,6 +35,58 @@ def load_sbol(sbol_file):
     logger.info('Finished loading %s', sbol_file)
 
     return doc
+
+
+def embed_referenced_definitions(target_doc, library_docs):
+    """Copy every referenced-but-missing ComponentDefinition (and its Sequences)
+    from the part libraries into target_doc, so the written circuit SBOL is
+    self-contained (no dangling `definition` URIs -> passes SBOL validation)."""
+    lib_cd, lib_seq = {}, {}
+    for lib in library_docs:
+        for cd in lib.componentDefinitions:
+            lib_cd.setdefault(cd.identity, cd)
+        for s in lib.sequences:
+            lib_seq.setdefault(s.identity, s)
+    for _ in range(5):
+        present = {cd.identity for cd in target_doc.componentDefinitions}
+        need = {c.definition for cd in target_doc.componentDefinitions
+                for c in cd.components
+                if c.definition and c.definition not in present}
+        need &= set(lib_cd)
+        if not need:
+            break
+        seq_present = {s.identity for s in target_doc.sequences}
+        for uri in need:
+            cd = lib_cd[uri]
+            try:
+                target_doc.add(cd.copy(target_doc))
+            except Exception:
+                continue
+            for su in cd.sequences:
+                if su in lib_seq and su not in seq_present:
+                    seq_present.add(su)
+                    try:
+                        target_doc.add(lib_seq[su].copy(target_doc))
+                    except Exception:
+                        pass
+
+
+def sanitize_sbol_file(path):
+    """Post-write pass making local (http://examples.org/) identifiers SBOL-compliant:
+    displayIds must be alphanumeric/underscore and MUST NOT begin with a digit. A hex
+    circuit name like 0x01 (taken from the input filename) otherwise produces an invalid
+    displayId `0x01_annotated` (sbol-10204), and a hyphenated name (circuit-g42) an invalid
+    one too. Operates only on the local namespace; embedded library parts (other
+    namespaces) are left untouched. Done at the text level because the identifiers are
+    baked into compliant URIs that sbol2 will not rename in place."""
+    txt = open(path).read()
+    # local URIs: '-' -> '_', and prepend '_' when the object name starts with a digit
+    txt = re.sub(r'http://examples\.org/[^\s"\'<>]+',
+                 lambda m: m.group(0).replace('-', '_'), txt)
+    txt = re.sub(r'(http://examples\.org/)(\d)', r'\1_\2', txt)
+    # matching displayId literals (library parts never start with a digit, so this is safe)
+    txt = re.sub(r'(<sbol:displayId>)(\d[^<]*)(</sbol:displayId>)', r'\1_\2\3', txt)
+    open(path, 'w').write(txt)
 
 # Set up the not found error for catching
 try:
@@ -1214,6 +1272,14 @@ def main(args=None):
     parser.add_argument('-f', '--flanking_length', nargs='?', default='200')
     parser.add_argument('-iv', '--infer_devices', action='store_true')
     parser.add_argument('-sp', '--strip_prefixes', nargs='*', default=[])
+    parser.add_argument('-gn', '--gate_netlist', action='store_true',
+                        help='also assemble the circuit into a logic-gate netlist (JSON)')
+
+    parser.add_argument('-tu', '--tu_definitions', action='store_true',
+                        help='also write each transcriptional unit into the output SBOL as its '
+                             'own ComponentDefinition (DNA, SO:0000804 engineered_region) with '
+                             'TU-local part annotations, placed on the construct. Units are split '
+                             'at terminators, the same way the gate netlist splits them.')
 
     # Sub-circuit library extension arguments
     parser.add_argument('-e', '--extend_sub_circuits', action='store_true')
@@ -1297,6 +1363,13 @@ def main(args=None):
                 if len(args.circuit_suffix) > 0:
                     circuit_ID = '_'.join([circuit_ID, args.circuit_suffix])
 
+            # SBOL displayIds must be alphanumeric/underscore and not start with a
+            # digit; sanitize so a hyphenated input filename (e.g. circuit-big)
+            # doesn't produce an invalid circuit displayId.
+            circuit_ID = re.sub(r'\W', '_', circuit_ID)
+            if circuit_ID and circuit_ID[0].isdigit():
+                circuit_ID = '_' + circuit_ID
+
             unique_ID = circuit_ID
 
             while unique_ID in circuit_memo:
@@ -1337,6 +1410,23 @@ def main(args=None):
                     else:
                         output_file = target_file_base + target_file_extension
 
+                # transcriptional units as first-class ComponentDefinitions. Must run
+                # BEFORE the write below, or the new definitions never reach the file.
+                if args.tu_definitions:
+                    try:
+                        n_tus = GateAssembler(target_doc,
+                                              library_docs=circuit_docs).emit_tu_definitions()
+                        logger.info('Added %s transcriptional-unit definitions', n_tus)
+                    except Exception as exc:
+                        logger.warning('TU inference failed for %s: %s', output_file, exc)
+
+                # embed referenced library parts so the circuit SBOL is
+                # self-contained (no dangling definition URIs on validation).
+                # Viewers derive each part's glyph from the embedded definition via
+                # the SequenceAnnotation's component; do NOT also set roles on that
+                # annotation (SBOL 2.3 sbol-10909 forbids component + roles together).
+                embed_referenced_definitions(target_doc, circuit_docs)
+
                 if sbol2.Config.getOption('validate') == True:
                     logger.info('Validating and writing %s', output_file)
                 else:
@@ -1344,7 +1434,22 @@ def main(args=None):
 
                 target_doc.write(output_file)
 
+                # make local displayIds SBOL-compliant (hex/hyphen input names)
+                sanitize_sbol_file(output_file)
+
                 logger.info('Finished writing %s', output_file)
+
+                if args.gate_netlist:
+                    # target_doc holds both the annotated construct (parts +
+                    # positions) and the circuit interactions, so it is a
+                    # self-contained input for gate assembly.
+                    try:
+                        netlist = GateAssembler(target_doc, library_docs=circuit_docs).assemble()
+                        netlist_file = os.path.splitext(output_file)[0] + '_netlist.json'
+                        write_netlist(netlist, netlist_file)
+                        summarize(netlist)
+                    except Exception as exc:
+                        logger.warning('Gate assembly failed for %s: %s', output_file, exc)
 
     logger.info('Finished curating')
 
